@@ -25,6 +25,7 @@
     "vitest": "^2.0.5"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
     "prismjs": "^1.29.0"
   }
 }

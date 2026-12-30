@@ -24,6 +24,12 @@ pnpm-debug.log*
 .DS_Store
 Thumbs.db
 
+# Environment variables (keep .env.example tracked)
+.env
+.env.local
+.env.*.local
+!.env.example
+
 # Flutter artifacts if any
 .dart_tool/
 .packages

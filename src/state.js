@@ -73,7 +73,10 @@ export const store = new Store({
   animationSpeed: 1,
   sidebarOpen: false,
   mobileTab: 'preview', // 'preview' | 'components' | 'code' | 'controls'
-  componentProps: {}
+  componentProps: {},
+  user: null,
+  authLoading: false,
+  authError: null
 });
 
 // Sync store when favorites change in localStorage

@@ -195,6 +195,197 @@
   flex-shrink: 0;
 }
 
+/* Supabase OAuth Controls */
+.auth-controls {
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+
+.auth-menu-wrap {
+  position: relative;
+}
+
+.auth-signin-btn {
+  padding: 0.45rem 0.9rem;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.auth-user-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 4px 5px;
+  border-radius: var(--radius-full);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color var(--duration-fast) ease, background var(--duration-fast) ease;
+}
+
+.auth-user-btn:hover {
+  border-color: var(--accent-primary);
+  background: var(--surface-hover);
+}
+
+.auth-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.auth-avatar-initial {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-primary);
+  color: var(--text-inverse);
+  font-size: 11px;
+  font-weight: var(--font-bold);
+  font-family: var(--font-mono);
+}
+
+.auth-user-name {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.auth-loading-pill {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  padding: 4px 8px;
+}
+
+.auth-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 230px;
+  background: #14171f;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 200;
+}
+
+.auth-dropdown-title {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 2px 4px;
+}
+
+.auth-dropdown-header {
+  padding: 4px 6px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.auth-dropdown-name {
+  font-size: 13px;
+  font-weight: var(--font-semibold);
+  color: var(--text-primary);
+}
+
+.auth-dropdown-email {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.auth-provider-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: var(--font-semibold);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color var(--duration-fast) ease, background var(--duration-fast) ease;
+}
+
+.auth-provider-btn:hover {
+  border-color: var(--accent-primary);
+  background: var(--surface-hover);
+}
+
+.auth-dropdown-action {
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: var(--radius-xs);
+  color: #f87171;
+  font-size: 12px;
+  font-weight: var(--font-semibold);
+  cursor: pointer;
+  transition: background var(--duration-fast) ease;
+}
+
+.auth-dropdown-action:hover {
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.auth-error {
+  font-size: 11px;
+  color: #f87171;
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  border-radius: var(--radius-xs);
+  padding: 6px 8px;
+  line-height: 1.4;
+}
+
+.mobile-auth-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mobile-auth-buttons,
+.mobile-auth-signed-in {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mobile-auth-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-main);
+  border: 1px solid var(--border-default);
+}
+
+@media (max-width: 900px) {
+  .auth-controls {
+    display: none;
+  }
+}
+
 /* Buttons */
 .btn {
   display: inline-flex;

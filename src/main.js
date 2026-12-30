@@ -9,6 +9,7 @@ import { setupAccessibility } from './utils/accessibility.js';
 import { setupCommandPalette } from './utils/command-palette.js';
 import { setupMouseGlow } from './utils/mouse-glow.js';
 import { sound } from './utils/audio.js';
+import { initAuth, setupAuthUI } from './utils/auth.js';
 import { setupNavigation } from './playground/navigation.js';
 import { setupPreview } from './playground/preview.js';
 import { setupCodePanel } from './playground/code-panel.js';
@@ -49,9 +50,15 @@ document.addEventListener('DOMContentLoaded', () => {
     setupCodePanel(codePanelEl, store);
   }
 
-  // 3. Initialize Modern UI Utilities
+  // 3. Initialize Modern UI Utilities & Supabase OAuth
   setupMouseGlow();
   setupCommandPalette(store);
+  setupAuthUI(
+    document.querySelector('#auth-controls'),
+    document.querySelector('#mobile-auth-controls'),
+    store
+  );
+  initAuth(store);
 
   // 4. Audio Toggle in Header
   const soundBtn = document.querySelector('#sound-toggle-btn');

@@ -20,6 +20,9 @@ export default defineConfig({
           if (id.includes('src/registry')) {
             return 'catalog-registry';
           }
+          if (id.includes('@supabase')) {
+            return 'supabase-auth';
+          }
         }
       }
     }
