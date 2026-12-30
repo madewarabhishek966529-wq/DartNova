@@ -2,24 +2,63 @@ import { getComponentById, COMPONENTS, CATEGORIES } from '../registry/components
 import { sound } from '../utils/audio.js';
 import { isFavorite, toggleFavorite } from '../utils/favorites.js';
 import { escapeHtml } from '../utils/security.js';
+import { setupControls } from './controls.js';
 
 export function setupPreview(workspaceEl, store) {
-  if (!workspaceEl) return;
+  if (!workspaceEl) return { restartCurrent: () => {}, destroy: () => {} };
 
   let activeComponentInstance = null;
+  let activeControlsCleanup = null;
   const activeGalleryInstances = new Map();
+
+  const cleanupActiveComponent = () => {
+    if (activeComponentInstance?.destroy) {
+      try {
+        activeComponentInstance.destroy();
+      } catch (err) {
+        console.warn('Preview component destroy warning:', err);
+      }
+    }
+    activeComponentInstance = null;
+  };
+
+  const cleanupControls = () => {
+    if (typeof activeControlsCleanup === 'function') {
+      activeControlsCleanup();
+    }
+    activeControlsCleanup = null;
+  };
 
   const cleanupGallery = () => {
     for (const [id, inst] of activeGalleryInstances.entries()) {
       if (inst && typeof inst.destroy === 'function') {
-        try { inst.destroy(); } catch (_) {}
+        try { inst.destroy(); } catch (err) {
+          console.warn('Gallery component destroy warning:', id, err);
+        }
       }
     }
     activeGalleryInstances.clear();
   };
 
+  const mountComponentSafely = (canvasContainer, comp, props) => {
+    cleanupActiveComponent();
+    if (!canvasContainer || !comp?.render) return;
+    try {
+      activeComponentInstance = comp.render(canvasContainer, props);
+    } catch (err) {
+      console.error('Preview component render failed:', comp.id, err);
+      canvasContainer.innerHTML = `
+        <div role="alert" style="padding:1.5rem; text-align:center; color:var(--text-secondary); font-size:13px;">
+          <p style="color:var(--status-error); font-weight:600; margin-bottom:6px;">Preview unavailable</p>
+          <p style="font-size:12px;">Unable to render <code>${escapeHtml(comp.name)}</code>. Try resetting properties or reloading.</p>
+        </div>
+      `;
+    }
+  };
+
   const render = () => {
     const { 
+      currentView = 'landing',
       selectedComponentId, 
       selectedCategory = 'all',
       searchQuery = '',
@@ -32,14 +71,20 @@ export function setupPreview(workspaceEl, store) {
       favorites = []
     } = store.getState();
 
+    // Pause active loops/listeners when playground is hidden
+    if (currentView !== 'playground') {
+      cleanupActiveComponent();
+      cleanupGallery();
+      cleanupControls();
+      return;
+    }
+
     // =========================================================================
     // MODE B: VISUAL GALLERY / BENTO GRID EXPLORER (FEATURE DN-F04)
     // =========================================================================
     if (playgroundMode === 'gallery') {
-      if (activeComponentInstance?.destroy) {
-        activeComponentInstance.destroy();
-        activeComponentInstance = null;
-      }
+      cleanupActiveComponent();
+      cleanupControls();
       cleanupGallery();
 
       const query = searchQuery.toLowerCase().trim();
@@ -172,6 +217,7 @@ export function setupPreview(workspaceEl, store) {
     // MODE A: FOCUSED SINGLE INSPECTOR & LIVE PREVIEW (DEFAULT)
     // =========================================================================
     cleanupGallery();
+    cleanupControls();
     const comp = getComponentById(selectedComponentId);
     const props = { ...comp.defaultProps, ...componentProps };
     const isFav = favorites.includes(comp.id) || isFavorite(comp.id);
@@ -332,7 +378,11 @@ export function setupPreview(workspaceEl, store) {
       replayBtn.addEventListener('click', () => {
         sound.playPop();
         if (activeComponentInstance?.restart) {
-          activeComponentInstance.restart();
+          try {
+            activeComponentInstance.restart();
+          } catch (err) {
+            console.warn('Preview restart warning:', comp.id, err);
+          }
         }
       });
     }
@@ -391,18 +441,20 @@ export function setupPreview(workspaceEl, store) {
 
     // Mount Component into #preview-canvas-container
     const canvasContainer = workspaceEl.querySelector('#preview-canvas-container');
-    if (canvasContainer && comp.render) {
-      if (activeComponentInstance?.destroy) {
-        activeComponentInstance.destroy();
-      }
-      activeComponentInstance = comp.render(canvasContainer, props);
+    mountComponentSafely(canvasContainer, comp, props);
+
+    // Mount Property Controls Dock with explicit unsubscribe lifecycle
+    const controlsMount = workspaceEl.querySelector('#controls-dock-mount');
+    if (controlsMount) {
+      activeControlsCleanup = setupControls(controlsMount, store);
     }
   };
 
   render();
 
-  store.subscribe((state, prev) => {
+  const unsubscribe = store.subscribe((state, prev) => {
     if (
+      state.currentView !== prev?.currentView ||
       state.selectedComponentId !== prev?.selectedComponentId || 
       state.favorites !== prev?.favorites ||
       state.playgroundMode !== prev?.playgroundMode ||
@@ -414,6 +466,8 @@ export function setupPreview(workspaceEl, store) {
       ))
     ) {
       render();
+    } else if (state.currentView !== 'playground') {
+      return;
     } else if (state.previewMode !== prev?.previewMode) {
       const frame = workspaceEl.querySelector('.preview-viewport-frame');
       if (frame) {
@@ -433,21 +487,26 @@ export function setupPreview(workspaceEl, store) {
     } else if (JSON.stringify(state.componentProps) !== JSON.stringify(prev?.componentProps)) {
       const comp = getComponentById(state.selectedComponentId);
       const canvasContainer = workspaceEl.querySelector('#preview-canvas-container');
-      if (canvasContainer && comp.render) {
-        if (activeComponentInstance?.destroy) {
-          activeComponentInstance.destroy();
-        }
-        const props = { ...comp.defaultProps, ...state.componentProps };
-        activeComponentInstance = comp.render(canvasContainer, props);
-      }
+      const props = { ...comp.defaultProps, ...state.componentProps };
+      mountComponentSafely(canvasContainer, comp, props);
     }
   });
 
   return {
     restartCurrent: () => {
       if (activeComponentInstance?.restart) {
-        activeComponentInstance.restart();
+        try {
+          activeComponentInstance.restart();
+        } catch (err) {
+          console.warn('Preview restartCurrent warning:', err);
+        }
       }
+    },
+    destroy: () => {
+      unsubscribe();
+      cleanupActiveComponent();
+      cleanupGallery();
+      cleanupControls();
     }
   };
 }

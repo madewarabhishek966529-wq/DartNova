@@ -37,4 +37,21 @@ describe('DartNova Favorites System', () => {
     // notifiedValue should not have updated because of unsubscribe
     expect(notifiedValue).toEqual(['cursor-card']);
   });
+
+  it('should recover safely from corrupted or non-array localStorage values', () => {
+    localStorage.setItem('dartnova_favorites', 'null');
+    expect(getFavorites()).toEqual([]);
+
+    localStorage.setItem('dartnova_favorites', '{"bad":true}');
+    expect(getFavorites()).toEqual([]);
+
+    localStorage.setItem('dartnova_favorites', '{invalid json');
+    expect(getFavorites()).toEqual([]);
+
+    localStorage.setItem('dartnova_favorites', JSON.stringify(['pop-button', 123, null]));
+    expect(getFavorites()).toEqual(['pop-button']);
+
+    expect(isFavorite(null)).toBe(false);
+    expect(toggleFavorite('')).toBe(false);
+  });
 });

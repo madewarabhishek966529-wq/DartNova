@@ -6,7 +6,11 @@
 class SoundEffects {
   constructor() {
     this.ctx = null;
-    this.muted = localStorage.getItem('dartnova_sound_enabled') !== 'true'; // Default muted for accessibility
+    try {
+      this.muted = localStorage.getItem('dartnova_sound_enabled') !== 'true'; // Default muted for accessibility
+    } catch (_) {
+      this.muted = true;
+    }
   }
 
   init() {
@@ -24,7 +28,9 @@ class SoundEffects {
 
   toggle() {
     this.muted = !this.muted;
-    localStorage.setItem('dartnova_sound_enabled', (!this.muted).toString());
+    try {
+      localStorage.setItem('dartnova_sound_enabled', (!this.muted).toString());
+    } catch (_) {}
     if (!this.muted) {
       this.init();
       this.playPop();

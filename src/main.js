@@ -11,7 +11,6 @@ import { setupMouseGlow } from './utils/mouse-glow.js';
 import { sound } from './utils/audio.js';
 import { setupNavigation } from './playground/navigation.js';
 import { setupPreview } from './playground/preview.js';
-import { setupControls } from './playground/controls.js';
 import { setupCodePanel } from './playground/code-panel.js';
 import { setupResizer } from './playground/resizer.js';
 import { renderLandingView } from './views/landing.js';
@@ -48,22 +47,6 @@ document.addEventListener('DOMContentLoaded', () => {
       setupResizer(resizerEl, playgroundViewEl, store);
     }
     setupCodePanel(codePanelEl, store);
-
-    // Controls dock mount observer
-    const observer = new MutationObserver(() => {
-      const controlsMount = workspaceEl.querySelector('#controls-dock-mount');
-      if (controlsMount && !controlsMount.hasAttribute('data-initialized')) {
-        controlsMount.setAttribute('data-initialized', 'true');
-        setupControls(controlsMount, store);
-      }
-    });
-    observer.observe(workspaceEl, { childList: true, subtree: true });
-
-    const controlsMount = workspaceEl.querySelector('#controls-dock-mount');
-    if (controlsMount) {
-      controlsMount.setAttribute('data-initialized', 'true');
-      setupControls(controlsMount, store);
-    }
   }
 
   // 3. Initialize Modern UI Utilities
@@ -71,7 +54,12 @@ document.addEventListener('DOMContentLoaded', () => {
   setupCommandPalette(store);
 
   // 4. Accent Theme Switcher
-  const savedTheme = localStorage.getItem('dartnova_theme') || 'lime';
+  let savedTheme = 'lime';
+  try {
+    savedTheme = localStorage.getItem('dartnova_theme') || 'lime';
+  } catch (err) {
+    console.warn('Theme preference unavailable in localStorage:', err);
+  }
   if (savedTheme !== 'lime') {
     document.documentElement.setAttribute('data-theme', savedTheme);
   }
@@ -91,7 +79,11 @@ document.addEventListener('DOMContentLoaded', () => {
       } else {
         document.documentElement.setAttribute('data-theme', theme);
       }
-      localStorage.setItem('dartnova_theme', theme);
+      try {
+        localStorage.setItem('dartnova_theme', theme);
+      } catch (err) {
+        console.warn('Unable to persist theme preference:', err);
+      }
     });
   });
 

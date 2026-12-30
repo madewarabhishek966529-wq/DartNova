@@ -9,7 +9,9 @@ const listeners = new Set();
 export function getFavorites() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : [];
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter(item => typeof item === 'string') : [];
   } catch (err) {
     console.error('Failed to read favorites from localStorage:', err);
     return [];
@@ -17,11 +19,13 @@ export function getFavorites() {
 }
 
 export function isFavorite(id) {
+  if (!id || typeof id !== 'string') return false;
   const favs = getFavorites();
   return favs.includes(id);
 }
 
 export function toggleFavorite(id) {
+  if (!id || typeof id !== 'string') return false;
   try {
     const favs = getFavorites();
     const index = favs.indexOf(id);

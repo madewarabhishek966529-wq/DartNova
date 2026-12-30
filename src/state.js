@@ -13,12 +13,19 @@ class Store {
   }
 
   setState(partialState) {
-    const prevState = { ...this.state };
+    const prevState = {
+      ...this.state,
+      componentProps: { ...this.state.componentProps }
+    };
     this.state = { ...this.state, ...partialState };
     this.notify(prevState);
   }
 
   updateComponentProp(propName, value) {
+    const prevState = {
+      ...this.state,
+      componentProps: { ...this.state.componentProps }
+    };
     this.state = {
       ...this.state,
       componentProps: {
@@ -26,7 +33,7 @@ class Store {
         [propName]: value
       }
     };
-    this.notify();
+    this.notify(prevState);
   }
 
   subscribe(listener) {

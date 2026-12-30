@@ -22,9 +22,28 @@ describe('DartNova Centralized State Store', () => {
     unsubscribe();
   });
 
-  it('should update component props specifically', () => {
+  it('should update component props specifically and provide previous state snapshot to subscribers', () => {
+    store.setState({
+      currentView: 'playground',
+      selectedComponentId: 'pop-button',
+      componentProps: { duration: 250, label: 'Explore Motion' }
+    });
+
+    let capturedState = null;
+    let capturedPrev = null;
+    const unsubscribe = store.subscribe((next, prev) => {
+      capturedState = next;
+      capturedPrev = prev;
+    });
+
     store.updateComponentProp('duration', 500);
-    const state = store.getState();
-    expect(state.componentProps.duration).toBe(500);
+    unsubscribe();
+
+    expect(capturedState.componentProps.duration).toBe(500);
+    expect(capturedState.componentProps.label).toBe('Explore Motion');
+    expect(capturedPrev).toBeDefined();
+    expect(capturedPrev.currentView).toBe('playground');
+    expect(capturedPrev.selectedComponentId).toBe('pop-button');
+    expect(capturedPrev.componentProps.duration).toBe(250);
   });
 });

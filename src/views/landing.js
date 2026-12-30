@@ -361,14 +361,13 @@ export function renderLandingView(containerEl, store) {
       });
     });
 
-    // Wire favorite buttons
+    // Wire favorite buttons (subscribeFavorites handles re-rendering once)
     gridEl.querySelectorAll('.featured-fav-btn').forEach(btn => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         sound.playPop();
         const id = btn.getAttribute('data-fav-id');
         toggleFavorite(id);
-        renderFeaturedCards();
       });
     });
 
@@ -447,8 +446,22 @@ export function renderLandingView(containerEl, store) {
     });
   });
 
-  // Re-render featured cards when favorites change
+  // Re-render featured cards when favorites change while landing is active
   subscribeFavorites(() => {
-    renderFeaturedCards();
+    if (!store || store.getState().currentView === 'landing') {
+      renderFeaturedCards();
+    }
   });
+
+  // Pause featured previews when leaving landing view and restore on return
+  if (store) {
+    store.subscribe((state, prev) => {
+      if (state.currentView === prev?.currentView) return;
+      if (state.currentView === 'landing') {
+        renderFeaturedCards();
+      } else {
+        cleanupFeaturedPreviews();
+      }
+    });
+  }
 }

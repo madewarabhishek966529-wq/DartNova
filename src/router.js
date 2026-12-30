@@ -11,7 +11,7 @@ export function setupRouter(store) {
     if (el) {
       const headerOffset = 75;
       const elementPosition = el.getBoundingClientRect().top;
-      const offsetPosition = elementPosition + window.pageYOffset - headerOffset;
+      const offsetPosition = elementPosition + window.scrollY - headerOffset;
       window.scrollTo({
         top: Math.max(0, offsetPosition),
         behavior: 'smooth'
@@ -43,16 +43,16 @@ export function setupRouter(store) {
       });
     } else if (mainRoute === 'docs') {
       store.setState({ currentView: 'docs' });
-    } else if (mainRoute === 'components') {
+    } else if (mainRoute === 'components' || mainRoute === 'featured-animations') {
       if (store.getState().currentView === 'landing') {
-        scrollToSection('#featured-components');
+        scrollToSection('#featured-animations');
       } else {
         store.setState({ currentView: 'landing' });
         setTimeout(() => {
-          scrollToSection('#featured-components');
+          scrollToSection('#featured-animations');
         }, 120);
       }
-    } else if (mainRoute === 'categories') {
+    } else if (mainRoute === 'categories' || mainRoute === 'categories-showcase') {
       if (store.getState().currentView === 'landing') {
         scrollToSection('#categories-showcase');
       } else {
@@ -67,13 +67,18 @@ export function setupRouter(store) {
   };
 
   // Intercept anchor clicks so clicking when already on #components or #categories still scrolls smoothly
-  document.addEventListener('click', (e) => {
+  const handleAnchorClick = (e) => {
     const link = e.target.closest('a[href^="#"]');
     if (!link) return;
     const href = link.getAttribute('href');
-    if (href === '#components' || href === '#categories' || href === '#featured-components') {
-      const targetSelector = (href === '#components' || href === '#featured-components')
-        ? '#featured-components'
+    if (
+      href === '#components' ||
+      href === '#featured-animations' ||
+      href === '#categories' ||
+      href === '#categories-showcase'
+    ) {
+      const targetSelector = (href === '#components' || href === '#featured-animations')
+        ? '#featured-animations'
         : '#categories-showcase';
 
       if (store.getState().currentView === 'landing') {
@@ -82,14 +87,19 @@ export function setupRouter(store) {
         scrollToSection(targetSelector);
       }
     }
-  });
+  };
 
+  document.addEventListener('click', handleAnchorClick);
   window.addEventListener('hashchange', handleRoute);
   handleRoute();
 
   return {
     navigate: (route) => {
       window.location.hash = route;
+    },
+    destroy: () => {
+      document.removeEventListener('click', handleAnchorClick);
+      window.removeEventListener('hashchange', handleRoute);
     }
   };
 }

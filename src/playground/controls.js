@@ -4,15 +4,53 @@
  */
 
 import { getComponentById } from '../registry/components.js';
+import { escapeHtml } from '../utils/security.js';
 
 export function setupControls(mountEl, store) {
-  if (!mountEl) return;
+  if (!mountEl) return () => {};
 
-  const render = () => {
-    const { selectedComponentId, componentProps } = store.getState();
+  let renderedComponentId = null;
+
+  const getCurrentProps = (comp) => ({
+    ...comp.defaultProps,
+    ...store.getState().componentProps
+  });
+
+  const syncValues = () => {
+    const { selectedComponentId } = store.getState();
     const comp = getComponentById(selectedComponentId);
     const controls = comp.controls || [];
-    const props = { ...comp.defaultProps, ...componentProps };
+    const props = getCurrentProps(comp);
+
+    controls.forEach(ctrl => {
+      const val = props[ctrl.prop] ?? '';
+      const unit = ctrl.unit || '';
+      const input = mountEl.querySelector(`#ctrl-${ctrl.prop}`);
+      const valEl = mountEl.querySelector(`#val-${ctrl.prop}`);
+
+      if (ctrl.type === 'slider') {
+        if (input && document.activeElement !== input) input.value = String(val);
+        if (valEl) valEl.textContent = `${val}${unit}`;
+      } else if (ctrl.type === 'text') {
+        if (input && document.activeElement !== input) input.value = String(val);
+      } else if (ctrl.type === 'color') {
+        if (input && document.activeElement !== input) input.value = String(val);
+        if (valEl) valEl.textContent = String(val);
+        const hexEl = mountEl.querySelector(`#hex-${ctrl.prop}`);
+        if (hexEl) hexEl.textContent = String(val);
+      } else if (ctrl.type === 'toggle') {
+        if (valEl) valEl.textContent = val ? 'ON' : 'OFF';
+        if (input) input.textContent = val ? 'Collapse' : 'Expand / Trigger';
+      }
+    });
+  };
+
+  const render = () => {
+    const { selectedComponentId } = store.getState();
+    const comp = getComponentById(selectedComponentId);
+    const controls = comp.controls || [];
+    const props = getCurrentProps(comp);
+    renderedComponentId = comp.id;
 
     if (controls.length === 0) {
       mountEl.innerHTML = '';
@@ -45,24 +83,28 @@ export function setupControls(mountEl, store) {
           ${controls.map(ctrl => {
             const val = props[ctrl.prop] ?? '';
             const unit = ctrl.unit || '';
+            const safeProp = escapeHtml(ctrl.prop);
+            const safeLabel = escapeHtml(ctrl.label);
+            const safeUnit = escapeHtml(unit);
+            const safeVal = escapeHtml(val);
 
             if (ctrl.type === 'slider') {
               return `
                 <div class="control-item">
                   <div class="control-label-row">
-                    <label for="ctrl-${ctrl.prop}">${ctrl.label}</label>
-                    <span class="control-value-display" id="val-${ctrl.prop}">${val}${unit}</span>
+                    <label for="ctrl-${safeProp}">${safeLabel}</label>
+                    <span class="control-value-display" id="val-${safeProp}">${safeVal}${safeUnit}</span>
                   </div>
                   <input 
                     type="range" 
-                    id="ctrl-${ctrl.prop}"
+                    id="ctrl-${safeProp}"
                     class="control-slider"
-                    min="${ctrl.min}" 
-                    max="${ctrl.max}" 
-                    step="${ctrl.step || 1}" 
-                    value="${val}" 
-                    data-prop="${ctrl.prop}"
-                    data-unit="${unit}"
+                    min="${escapeHtml(ctrl.min)}" 
+                    max="${escapeHtml(ctrl.max)}" 
+                    step="${escapeHtml(ctrl.step || 1)}" 
+                    value="${safeVal}" 
+                    data-prop="${safeProp}"
+                    data-unit="${safeUnit}"
                   />
                 </div>
               `;
@@ -72,14 +114,14 @@ export function setupControls(mountEl, store) {
               return `
                 <div class="control-item">
                   <div class="control-label-row">
-                    <label for="ctrl-${ctrl.prop}">${ctrl.label}</label>
+                    <label for="ctrl-${safeProp}">${safeLabel}</label>
                   </div>
                   <input 
                     type="text" 
-                    id="ctrl-${ctrl.prop}"
+                    id="ctrl-${safeProp}"
                     class="control-text-input" 
-                    value="${val}" 
-                    data-prop="${ctrl.prop}" 
+                    value="${safeVal}" 
+                    data-prop="${safeProp}" 
                   />
                 </div>
               `;
@@ -89,18 +131,18 @@ export function setupControls(mountEl, store) {
               return `
                 <div class="control-item">
                   <div class="control-label-row">
-                    <label for="ctrl-${ctrl.prop}">${ctrl.label}</label>
-                    <span class="control-value-display">${val}</span>
+                    <label for="ctrl-${safeProp}">${safeLabel}</label>
+                    <span class="control-value-display" id="val-${safeProp}">${safeVal}</span>
                   </div>
                   <div style="display:flex; align-items:center; gap:8px;">
                     <input 
                       type="color" 
-                      id="ctrl-${ctrl.prop}"
+                      id="ctrl-${safeProp}"
                       class="control-color-input" 
-                      value="${val}" 
-                      data-prop="${ctrl.prop}" 
+                      value="${safeVal}" 
+                      data-prop="${safeProp}" 
                     />
-                    <span style="font-family:var(--font-mono); font-size:11px; color:var(--text-secondary);">${val}</span>
+                    <span id="hex-${safeProp}" style="font-family:var(--font-mono); font-size:11px; color:var(--text-secondary);">${safeVal}</span>
                   </div>
                 </div>
               `;
@@ -110,14 +152,14 @@ export function setupControls(mountEl, store) {
               return `
                 <div class="control-item">
                   <div class="control-label-row">
-                    <label for="ctrl-${ctrl.prop}">${ctrl.label}</label>
-                    <span class="control-value-display">${val ? 'ON' : 'OFF'}</span>
+                    <label for="ctrl-${safeProp}">${safeLabel}</label>
+                    <span class="control-value-display" id="val-${safeProp}">${val ? 'ON' : 'OFF'}</span>
                   </div>
                   <button 
-                    id="ctrl-${ctrl.prop}"
+                    id="ctrl-${safeProp}"
                     class="btn btn-secondary" 
                     style="padding: 4px 10px; font-size: 11px;"
-                    data-prop="${ctrl.prop}"
+                    data-prop="${safeProp}"
                     data-toggle="true"
                   >
                     ${val ? 'Collapse' : 'Expand / Trigger'}
@@ -140,6 +182,7 @@ export function setupControls(mountEl, store) {
       if (ctrl.type === 'slider') {
         input.addEventListener('input', (e) => {
           const num = parseFloat(e.target.value);
+          if (Number.isNaN(num)) return;
           const valEl = mountEl.querySelector(`#val-${ctrl.prop}`);
           if (valEl) valEl.textContent = `${num}${ctrl.unit || ''}`;
           store.updateComponentProp(ctrl.prop, num);
@@ -154,7 +197,7 @@ export function setupControls(mountEl, store) {
         });
       } else if (ctrl.type === 'toggle') {
         input.addEventListener('click', () => {
-          const current = props[ctrl.prop];
+          const current = getCurrentProps(comp)[ctrl.prop];
           store.updateComponentProp(ctrl.prop, !current);
         });
       }
@@ -163,12 +206,13 @@ export function setupControls(mountEl, store) {
 
   render();
 
-  store.subscribe((state, prev) => {
-    if (
-      state.selectedComponentId !== prev?.selectedComponentId ||
-      JSON.stringify(state.componentProps) !== JSON.stringify(prev?.componentProps)
-    ) {
+  const unsubscribe = store.subscribe((state, prev) => {
+    if (state.selectedComponentId !== prev?.selectedComponentId || state.selectedComponentId !== renderedComponentId) {
       render();
+    } else if (JSON.stringify(state.componentProps) !== JSON.stringify(prev?.componentProps)) {
+      syncValues();
     }
   });
+
+  return unsubscribe;
 }

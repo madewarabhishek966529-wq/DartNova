@@ -11,7 +11,10 @@ export function setupResizer(resizerEl, playgroundViewEl, store) {
   const STORAGE_KEY = 'dartnova_split_ratio';
 
   // Restore saved split ratio if available
-  const savedRatio = parseFloat(localStorage.getItem(STORAGE_KEY));
+  let savedRatio = NaN;
+  try {
+    savedRatio = parseFloat(localStorage.getItem(STORAGE_KEY));
+  } catch (_) {}
   if (!isNaN(savedRatio) && savedRatio >= 20 && savedRatio <= 80) {
     playgroundViewEl.style.setProperty('--split-workspace', `${savedRatio}%`);
   } else {

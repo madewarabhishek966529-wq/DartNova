@@ -1,8 +1,10 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { setupRouter } from '../src/router.js';
 import { store } from '../src/state.js';
 
 describe('DartNova Router Integration Tests', () => {
+  let activeRouter = null;
+
   beforeEach(() => {
     window.location.hash = '';
     store.setState({
@@ -12,8 +14,15 @@ describe('DartNova Router Integration Tests', () => {
     });
   });
 
+  afterEach(() => {
+    if (activeRouter?.destroy) {
+      activeRouter.destroy();
+      activeRouter = null;
+    }
+  });
+
   it('navigates to playground and selects default component', () => {
-    setupRouter(store);
+    activeRouter = setupRouter(store);
     window.location.hash = '#playground';
     window.dispatchEvent(new Event('hashchange'));
 
@@ -24,7 +33,7 @@ describe('DartNova Router Integration Tests', () => {
   });
 
   it('navigates to specific component in playground', () => {
-    setupRouter(store);
+    activeRouter = setupRouter(store);
     window.location.hash = '#playground/cursor-card';
     window.dispatchEvent(new Event('hashchange'));
 
@@ -34,7 +43,7 @@ describe('DartNova Router Integration Tests', () => {
   });
 
   it('activates favoritesOnly when navigating to #favorites', () => {
-    setupRouter(store);
+    activeRouter = setupRouter(store);
     window.location.hash = '#favorites';
     window.dispatchEvent(new Event('hashchange'));
 
@@ -44,7 +53,7 @@ describe('DartNova Router Integration Tests', () => {
   });
 
   it('resets favoritesOnly to false when navigating back from #favorites to #playground', () => {
-    setupRouter(store);
+    activeRouter = setupRouter(store);
     
     // Step 1: Go to favorites
     window.location.hash = '#favorites';
@@ -58,18 +67,24 @@ describe('DartNova Router Integration Tests', () => {
   });
 
   it('navigates to docs view on #docs', () => {
-    setupRouter(store);
+    activeRouter = setupRouter(store);
     window.location.hash = '#docs';
     window.dispatchEvent(new Event('hashchange'));
 
     expect(store.getState().currentView).toBe('docs');
   });
 
-  it('falls back safely to landing view on invalid routes', () => {
-    setupRouter(store);
+  it('falls back safely to landing view on invalid routes and supports destroy()', () => {
+    activeRouter = setupRouter(store);
     window.location.hash = '#invalid-route-does-not-exist';
     window.dispatchEvent(new Event('hashchange'));
+    expect(store.getState().currentView).toBe('landing');
 
+    activeRouter.destroy();
+    activeRouter = null;
+
+    window.location.hash = '#docs';
+    window.dispatchEvent(new Event('hashchange'));
     expect(store.getState().currentView).toBe('landing');
   });
 });
