@@ -96,7 +96,20 @@ npm start
 ```
 `server/index.js` serves the static `dist/` bundle with security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, path-traversal & dotfile blocking, immutable asset caching) alongside the `/api/*` endpoints.
 
-### Deployment Checklist
-1. Deploy as a Node.js service (Render, Railway, Fly.io, Cloud Run, or VPS behind HTTPS reverse proxy) — do **not** deploy `dist/` alone on a static-only host, because `/api/components/:id/code` requires the Node backend to authorize sessions.
-2. Configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` at build time (Vite) and runtime (`server/index.js`), plus `REQUIRE_VERIFIED_EMAIL=true` if enforcing email verification.
+### Deployment Options
+
+#### Option A: Netlify (Recommended — Preconfigured via `netlify.toml`)
+DartNova includes `netlify.toml` and `netlify/functions/api.mjs`, which mount `/api/*` as a Netlify Function v2 so protected Flutter source code remains server-side:
+1. In **Netlify Dashboard -> Site configuration -> Environment variables**, add:
+   - `VITE_SUPABASE_URL` = `https://<your-project-ref>.supabase.co`
+   - `VITE_SUPABASE_PUBLISHABLE_KEY` = `<your-publishable-key>`
+   - Optional: `REQUIRE_VERIFIED_EMAIL` = `false` (or `true` when email verification is enforced)
+2. In **Supabase Dashboard -> Authentication -> URL Configuration**, add your Netlify domain to **Site URL** and **Redirect URLs** (`https://<your-site>.netlify.app/*` and `https://<your-site>.netlify.app/#reset-password`).
+3. In **Google Cloud Console -> OAuth 2.0 Client -> Authorized JavaScript origins**, add `https://<your-site>.netlify.app`.
+4. Push to Git and trigger **Clear cache and deploy site** on Netlify.
+5. Verify `https://<your-site>.netlify.app/api/health` returns `200` with `"authConfigured": true` and `/api/components/pop-button/code` returns `401` without a Bearer token.
+
+#### Option B: Standalone Node.js Server (Render, Railway, Fly.io, Cloud Run, VPS)
+1. Deploy as a Node.js web service running `npm run build` followed by `npm start`.
+2. Configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` at build time and runtime, plus `REQUIRE_VERIFIED_EMAIL=true` if enforcing email verification.
 3. Confirm `GET /api/health` returns `200` with `"authConfigured": true` and `GET /api/components/pop-button/code` without a token returns `401`.

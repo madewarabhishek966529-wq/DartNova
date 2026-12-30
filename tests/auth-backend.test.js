@@ -5,6 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAppServer } from '../server/index.js';
+import { createNetlifyApiHandler } from '../netlify/functions/api.mjs';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
@@ -325,5 +326,63 @@ describe('Backend Authorization, Auth APIs & Security Integration Tests', () => 
         expect(content, `Leaked "${forbidden}" in dist/assets/${file}`).not.toContain(forbidden);
       }
     }
+  });
+
+  it('runs protected /api/* routes identically through the Netlify Functions v2 adapter', async () => {
+    const netlifyHandler = createNetlifyApiHandler({
+      authClient: createServerAuthMock(),
+      supabaseUrl: 'https://demo.supabase.co',
+      supabaseKey: 'sb_publishable_demo_public_key',
+      requireVerifiedEmail: true
+    });
+
+    const healthRes = await netlifyHandler(new Request('https://dartnova.netlify.app/api/health'));
+    expect(healthRes.status).toBe(200);
+    const health = await healthRes.json();
+    expect(health.protectedComponents).toBe(468);
+    expect(health.authConfigured).toBe(true);
+
+    const cfgRes = await netlifyHandler(new Request('https://dartnova.netlify.app/api/auth/config'));
+    expect(cfgRes.status).toBe(200);
+    const cfg = await cfgRes.json();
+    expect(cfg.configured).toBe(true);
+    expect(cfg.supabaseUrl).toBe('https://demo.supabase.co');
+
+    // Unauthenticated blocked with 401
+    const unauth = await netlifyHandler(new Request('https://dartnova.netlify.app/api/components/pop-button/code'));
+    expect(unauth.status).toBe(401);
+    expect(await unauth.text()).not.toContain('class NovaPopButton');
+
+    // Authenticated POST returns parameterized Flutter code
+    const authCode = await netlifyHandler(
+      new Request('https://dartnova.netlify.app/api/components/pop-button/code', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer valid-verified-jwt'
+        },
+        body: JSON.stringify({ props: { label: 'Netlify Live' } })
+      }),
+      { ip: '203.0.113.10' }
+    );
+    expect(authCode.status).toBe(200);
+    const codePayload = await authCode.json();
+    expect(codePayload.usageSnippet).toContain("text: 'Netlify Live'");
+    expect(codePayload.standaloneApp).toContain('class NovaPopButton');
+
+    // Authenticated download returns .dart attachment
+    const authDl = await netlifyHandler(
+      new Request('https://dartnova.netlify.app/api/components/pop-button/download', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer valid-verified-jwt'
+        },
+        body: JSON.stringify({ props: { label: 'Netlify DL' } })
+      })
+    );
+    expect(authDl.status).toBe(200);
+    expect(authDl.headers.get('content-disposition')).toBe('attachment; filename="pop-button.dart"');
+    expect(await authDl.text()).toContain('class NovaPopButton');
   });
 });
