@@ -13,6 +13,9 @@ export function setupCommandPalette(store) {
     modal = document.createElement('div');
     modal.id = 'command-palette-modal';
     modal.className = 'cmd-palette-backdrop';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-label', 'Quick component search');
     modal.innerHTML = `
       <div class="cmd-palette-box">
         <div class="cmd-palette-input-row">
@@ -58,9 +61,11 @@ export function setupCommandPalette(store) {
     modal.classList.remove('open');
   };
 
+  const MAX_RENDERED_RESULTS = 50;
+
   const renderResults = (query) => {
     const q = query.toLowerCase().trim();
-    currentFiltered = COMPONENTS.filter(c => 
+    const allMatches = COMPONENTS.filter(c => 
       !q || 
       c.name.toLowerCase().includes(q) || 
       c.category.toLowerCase().includes(q) ||
@@ -68,6 +73,8 @@ export function setupCommandPalette(store) {
       (c.description && c.description.toLowerCase().includes(q)) ||
       (c.tags && c.tags.some(t => t.toLowerCase().includes(q)))
     );
+
+    currentFiltered = allMatches.slice(0, MAX_RENDERED_RESULTS);
 
     if (currentFiltered.length === 0) {
       resultsContainer.innerHTML = `
@@ -82,6 +89,7 @@ export function setupCommandPalette(store) {
       selectedIdx = 0;
     }
 
+    const moreCount = allMatches.length - currentFiltered.length;
     resultsContainer.innerHTML = currentFiltered.map((c, i) => `
       <div class="cmd-item ${i === selectedIdx ? 'active' : ''}" data-id="${escapeHtml(c.id)}" data-index="${i}">
         <div class="cmd-item-left">
@@ -95,7 +103,11 @@ export function setupCommandPalette(store) {
           </svg>
         </div>
       </div>
-    `).join('');
+    `).join('') + (moreCount > 0 ? `
+      <div style="padding:0.6rem 1rem; text-align:center; color:var(--text-muted); font-size:11px; font-family:var(--font-mono);">
+        Showing ${currentFiltered.length} of ${allMatches.length} animations — type to narrow results
+      </div>
+    ` : '');
 
     // Click handler for items
     resultsContainer.querySelectorAll('.cmd-item').forEach(item => {
@@ -125,6 +137,8 @@ export function setupCommandPalette(store) {
     if (comp) {
       store.setState({
         currentView: 'playground',
+        playgroundMode: 'inspector',
+        favoritesOnly: false,
         selectedComponentId: id,
         componentProps: { ...comp.defaultProps }
       });

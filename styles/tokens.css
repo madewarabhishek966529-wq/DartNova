@@ -114,29 +114,7 @@
 
   /* Layout */
   --header-height: 64px;
-  --sidebar-width: 300px;
+  --sidebar-width: 280px;
   --code-panel-width: 460px;
   --max-content-width: 1360px;
-}
-
-/* Theme Variations */
-[data-theme="cyan"] {
-  --accent-primary: #38DDF8;
-  --accent-primary-dim: rgba(56, 221, 248, 0.12);
-  --accent-primary-glow: rgba(56, 221, 248, 0.35);
-  --border-focus: #38DDF8;
-}
-
-[data-theme="purple"] {
-  --accent-primary: #A78BFA;
-  --accent-primary-dim: rgba(167, 139, 250, 0.12);
-  --accent-primary-glow: rgba(167, 139, 250, 0.35);
-  --border-focus: #A78BFA;
-}
-
-[data-theme="amber"] {
-  --accent-primary: #FFB300;
-  --accent-primary-dim: rgba(255, 179, 0, 0.12);
-  --accent-primary-glow: rgba(255, 179, 0, 0.35);
-  --border-focus: #FFB300;
 }

@@ -8,12 +8,21 @@
 
 export function setupMouseGlow() {
   const spotlight = document.getElementById('global-spotlight-glow');
+
+  // Skip pointer spotlight tracking on coarse-pointer (touch) devices or reduced motion
+  const isTouchOnly = window.matchMedia?.('(pointer: coarse)')?.matches;
+  const prefersReduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+  if (isTouchOnly || prefersReduced) {
+    if (spotlight) spotlight.style.display = 'none';
+    return;
+  }
+
   let mouseX = -1000;
   let mouseY = -1000;
   let spotlightScheduled = false;
   let isPointerActive = false;
 
-  // 1. Ultra-smooth 120 FPS Global Spotlight via hardware transform
+  // 1. Ultra-smooth Global Spotlight via hardware transform
   const updateSpotlight = () => {
     if (spotlight && isPointerActive) {
       spotlight.style.transform = `translate3d(${mouseX}px, ${mouseY}px, 0)`;
@@ -22,6 +31,7 @@ export function setupMouseGlow() {
   };
 
   window.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch') return;
     mouseX = e.clientX;
     mouseY = e.clientY;
     if (!isPointerActive && spotlight) {
@@ -41,7 +51,7 @@ export function setupMouseGlow() {
     }
   });
 
-  // 2. High-performance Event Delegated Card Mouse Glow
+  // 2. Event-delegated card mouse glow
   let activeCard = null;
   let cardRect = null;
   let cardMouseX = 0;
@@ -57,7 +67,7 @@ export function setupMouseGlow() {
   };
 
   const getGlowTarget = (target) => {
-    return target.closest?.('.component-card, .category-tile, .workflow-step, .hero-badge-container');
+    return target.closest?.('.featured-card, .gallery-card, .workflow-step, .hero-badge-container');
   };
 
   document.addEventListener('pointerover', (e) => {

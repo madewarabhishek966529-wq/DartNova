@@ -49,13 +49,13 @@ flowchart TD
 
 | Module | File(s) | Responsibility |
 |---|---|---|
-| **Application Bootstrap** | [src/main.js](file:///c:/Users/madew/Desktop/Production%20Project/DartNova/src/main.js) | Initializes views, playground regions, accent theme switcher, audio toggle, mobile drawer, mobile tab layout, keyboard accessibility, and router. |
+| **Application Bootstrap** | [src/main.js](file:///c:/Users/madew/Desktop/Production%20Project/DartNova/src/main.js) | Initializes views, playground regions, audio toggle, mobile drawer, mobile tab layout, keyboard accessibility, and router. |
 | **State Store** | [src/state.js](file:///c:/Users/madew/Desktop/Production%20Project/DartNova/src/state.js) | Centralized pub/sub `Store` holding view state, active component, filters, playground layout flags, and `componentProps`. Syncs with `favorites.js`. |
 | **Client Router** | [src/router.js](file:///c:/Users/madew/Desktop/Production%20Project/DartNova/src/router.js) | Parses `window.location.hash`, updates store state on `hashchange`, handles smooth in-page anchor scrolling (`#featured-animations`, `#categories-showcase`), and returns `{ navigate, destroy }`. |
-| **Landing View** | [src/views/landing.js](file:///c:/Users/madew/Desktop/Production%20Project/DartNova/src/views/landing.js) | Renders hero, quick search, 6 curated live featured preview cards, 18-category grid, workflow, and footer. Pauses/destroys featured previews whenever `currentView !== 'landing'`. |
+| **Landing View** | [src/views/landing.js](file:///c:/Users/madew/Desktop/Production%20Project/DartNova/src/views/landing.js) | Renders hero, quick search, 6 curated live featured preview cards, workflow, and footer. Pauses/destroys featured previews whenever `currentView !== 'landing'`. |
 | **Docs View** | [src/views/docs.js](file:///c:/Users/madew/Desktop/Production%20Project/DartNova/src/views/docs.js) | Renders developer documentation, 18-category index, Flutter animation architecture guide, and highlighted code examples. |
 | **Playground Sidebar** | [src/playground/navigation.js](file:///c:/Users/madew/Desktop/Production%20Project/DartNova/src/playground/navigation.js) | Search, category filter, sort selector (`featured`, `alphabetical`, `difficulty`, `favorites`), favorites scope toggle, and 468-component navigation list. |
-| **Preview Workspace** | [src/playground/preview.js](file:///c:/Users/madew/Desktop/Production%20Project/DartNova/src/playground/preview.js) | Manages Inspector mode and Visual Gallery mode, viewport frames (`desktop`/`tablet`/`mobile`), canvas surfaces (`default`/`light`/`black`/`grid`), component mount/destroy error boundaries, and owns `setupControls()` lifecycle cleanup. Pauses active animations when `currentView !== 'playground'`. |
+| **Preview Workspace** | [src/playground/preview.js](file:///c:/Users/madew/Desktop/Production%20Project/DartNova/src/playground/preview.js) | Manages Inspector mode and lazy-mounted (`IntersectionObserver`) Visual Gallery mode, viewport frames (`desktop`/`tablet`/`mobile`), Dark/Light canvas surfaces, component mount/destroy error boundaries, and owns `setupControls()` lifecycle cleanup. Pauses active animations when `currentView !== 'playground'`. |
 | **Controls Dock** | [src/playground/controls.js](file:///c:/Users/madew/Desktop/Production%20Project/DartNova/src/playground/controls.js) | Renders component-specific property inputs (`slider`, `text`, `color`, `toggle`). Updates DOM values in-place on `componentProps` changes to preserve drag/focus stability and returns an `unsubscribe()` function. |
 | **IDE Code Panel** | [src/playground/code-panel.js](file:///c:/Users/madew/Desktop/Production%20Project/DartNova/src/playground/code-panel.js) | Renders `Widget Usage`, `Complete Implementation`, and `Parameters & API` views with line numbers, syntax highlighting, Copy, Download `.dart`, and Run in DartPad actions. |
 | **Split Resizer (Inactive)** | [src/playground/resizer.js](file:///c:/Users/madew/Desktop/Production%20Project/DartNova/src/playground/resizer.js) | Legacy vertical split resizer; currently inactive because `.playground-resizer` is omitted from `index.html` and hidden via CSS in favor of natural vertical scrolling. |
@@ -124,7 +124,7 @@ The singleton `store` exposes four methods:
 | `codeViewerOpen` | `boolean` | `false` | Code panel visibility/mobile focus flag |
 | `codeViewerLayout` | `'split' \| 'full'` | `'split'` | Legacy layout mode class toggle |
 | `previewMode` | `'desktop' \| 'tablet' \| 'mobile'` | `'desktop'` | Viewport frame width mode |
-| `canvasBg` | `'default' \| 'light' \| 'black' \| 'grid'` | `'default'` | Preview canvas background surface |
+| `canvasBg` | `'default' \| 'light'` | `'default'` | Preview canvas background surface (Dark / Light) |
 | `playgroundMode` | `'inspector' \| 'gallery'` | `'inspector'` | Single inspector vs. bento grid gallery |
 | `isPlaying` | `boolean` | `true` | Playback toggle state (not yet wired to visualizers) |
 | `animationSpeed` | `number` | `1` | Reserved speed multiplier |
@@ -142,7 +142,6 @@ The singleton `store` exposes four methods:
 | Key | Owner Module | Stored Format | Purpose |
 |---|---|---|---|
 | `dartnova_favorites` | [src/utils/favorites.js](file:///c:/Users/madew/Desktop/Production%20Project/DartNova/src/utils/favorites.js) | JSON `string[]` | User-bookmarked component IDs |
-| `dartnova_theme` | [src/main.js](file:///c:/Users/madew/Desktop/Production%20Project/DartNova/src/main.js) | `'lime' \| 'cyan' \| 'purple' \| 'amber'` | Selected accent color theme |
 | `dartnova_sound_enabled` | [src/utils/audio.js](file:///c:/Users/madew/Desktop/Production%20Project/DartNova/src/utils/audio.js) | `'true' \| 'false'` | Web Audio click synthesizer preference (muted by default) |
 | `dartnova_split_ratio` | [src/playground/resizer.js](file:///c:/Users/madew/Desktop/Production%20Project/DartNova/src/playground/resizer.js) | Numeric string (`20`–`80`) | Legacy split ratio preference |
 

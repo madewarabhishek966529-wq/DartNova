@@ -1,48 +1,125 @@
 /**
  * Playground Sidebar Navigation
- * Search filtering across 468 components, 18 categories, status filters, sorting, and favorites
+ * Persistent search/filter shell with debounced filtering and delegated list clicks
  */
 
 import { CATEGORIES, COMPONENTS } from '../registry/components.js';
-import { isFavorite, toggleFavorite } from '../utils/favorites.js';
+import { toggleFavorite } from '../utils/favorites.js';
 import { sound } from '../utils/audio.js';
 import { escapeHtml } from '../utils/security.js';
 
 export function setupNavigation(sidebarEl, store) {
-  if (!sidebarEl) return;
+  if (!sidebarEl) return () => {};
 
-  const render = () => {
-    const prevScrollContainer = sidebarEl.querySelector('.sidebar-nav-scroll');
-    const prevScrollTop = prevScrollContainer ? prevScrollContainer.scrollTop : 0;
+  const initial = store.getState();
 
-    const { 
-      searchQuery, 
-      selectedCategory, 
-      selectedComponentId, 
-      filterStatus = 'all', 
-      sortBy = 'featured', 
+  // Render persistent shell ONCE so search input never loses focus during typing
+  sidebarEl.innerHTML = `
+    <div class="sidebar-search-box">
+      <div class="search-input-wrapper">
+        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="8"></circle>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+        </svg>
+        <input 
+          type="text" 
+          id="component-search" 
+          class="search-input" 
+          placeholder="Search ${COMPONENTS.length} animations... (/)" 
+          aria-label="Search animations in catalog"
+          value="${escapeHtml(initial.searchQuery || '')}"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button id="search-clear-btn" class="search-clear-btn" aria-label="Clear search">✕</button>
+      </div>
+
+      <div class="sidebar-filter-dock">
+        <div class="filter-row">
+          <select id="sidebar-category-select" class="sidebar-select" title="Filter by Category" aria-label="Filter by Category">
+            ${CATEGORIES.map(cat => `
+              <option value="${escapeHtml(cat.id)}" ${initial.selectedCategory === cat.id ? 'selected' : ''}>
+                ${cat.icon} ${escapeHtml(cat.name)}
+              </option>
+            `).join('')}
+          </select>
+
+          <select id="sidebar-sort-select" class="sidebar-select" title="Sort Order" aria-label="Sort Order">
+            <option value="featured">Featured</option>
+            <option value="alphabetical">A–Z Name</option>
+            <option value="difficulty">Difficulty</option>
+            <option value="favorites">Favorites</option>
+          </select>
+        </div>
+
+        <div class="filter-pills-row">
+          <button class="nav-scope-btn" id="sidebar-all-filter-btn" data-status="all" aria-label="All animations">
+            All (${COMPONENTS.length})
+          </button>
+          <button class="nav-scope-btn fav-btn" id="sidebar-fav-filter-btn" title="Show Favorites Only" aria-label="Favorites filter">
+            ♥ Favorites (0)
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="sidebar-nav-scroll"></div>
+  `;
+
+  const searchInput = sidebarEl.querySelector('#component-search');
+  const clearBtn = sidebarEl.querySelector('#search-clear-btn');
+  const categorySelect = sidebarEl.querySelector('#sidebar-category-select');
+  const sortSelect = sidebarEl.querySelector('#sidebar-sort-select');
+  const allFilterBtn = sidebarEl.querySelector('#sidebar-all-filter-btn');
+  const favFilterBtn = sidebarEl.querySelector('#sidebar-fav-filter-btn');
+  const listContainer = sidebarEl.querySelector('.sidebar-nav-scroll');
+
+  const syncShellControls = (state) => {
+    if (searchInput && document.activeElement !== searchInput) {
+      searchInput.value = state.searchQuery || '';
+    }
+    if (categorySelect) {
+      categorySelect.value = state.selectedCategory || 'all';
+    }
+    if (sortSelect) {
+      sortSelect.value = state.sortBy || 'featured';
+    }
+    if (allFilterBtn) {
+      allFilterBtn.classList.toggle('active', !state.favoritesOnly);
+    }
+    if (favFilterBtn) {
+      const favCount = (state.favorites || []).length;
+      favFilterBtn.classList.toggle('active', !!state.favoritesOnly);
+      favFilterBtn.textContent = `♥ Favorites (${favCount})`;
+    }
+  };
+
+  const renderList = () => {
+    const prevScrollTop = listContainer.scrollTop;
+    const state = store.getState();
+    const {
+      searchQuery = '',
+      selectedCategory = 'all',
+      selectedComponentId,
+      filterStatus = 'all',
+      sortBy = 'featured',
       favoritesOnly = false,
-      favorites = [] 
-    } = store.getState();
+      favorites = []
+    } = state;
+
+    syncShellControls(state);
 
     const query = searchQuery.toLowerCase().trim();
+    const favSet = new Set(favorites);
 
-    // 1. Filter components
-    let filtered = COMPONENTS.filter(comp => {
-      // Category filter
+    const filtered = COMPONENTS.filter(comp => {
       const matchesCategory = selectedCategory === 'all' || comp.category === selectedCategory;
-      
-      // Status filter
-      const matchesStatus = filterStatus === 'all' || 
+      const matchesStatus = filterStatus === 'all' ||
         (filterStatus === 'complete' && comp.status === 'complete') ||
         (filterStatus === 'planned' && comp.status === 'planned');
-
-      // Favorites filter
-      const matchesFav = !favoritesOnly || favorites.includes(comp.id);
-
-      // Search query across name, description, tags, category
-      const matchesQuery = !query || 
-        comp.name.toLowerCase().includes(query) || 
+      const matchesFav = !favoritesOnly || favSet.has(comp.id);
+      const matchesQuery = !query ||
+        comp.name.toLowerCase().includes(query) ||
         comp.description.toLowerCase().includes(query) ||
         comp.category.toLowerCase().includes(query) ||
         (comp.tags && comp.tags.some(t => t.toLowerCase().includes(query))) ||
@@ -51,7 +128,6 @@ export function setupNavigation(sidebarEl, store) {
       return matchesCategory && matchesStatus && matchesFav && matchesQuery;
     });
 
-    // 2. Sort components
     if (sortBy === 'alphabetical') {
       filtered.sort((a, b) => a.name.localeCompare(b.name));
     } else if (sortBy === 'difficulty') {
@@ -59,222 +135,174 @@ export function setupNavigation(sidebarEl, store) {
       filtered.sort((a, b) => (order[a.difficulty] || 2) - (order[b.difficulty] || 2));
     } else if (sortBy === 'favorites') {
       filtered.sort((a, b) => {
-        const aFav = favorites.includes(a.id) ? -1 : 1;
-        const bFav = favorites.includes(b.id) ? -1 : 1;
+        const aFav = favSet.has(a.id) ? -1 : 1;
+        const bFav = favSet.has(b.id) ? -1 : 1;
         return aFav - bFav;
       });
     }
 
-    sidebarEl.innerHTML = `
-      <div class="sidebar-search-box">
-        <div class="search-input-wrapper">
-          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
-          <input 
-            type="text" 
-            id="component-search" 
-            class="search-input" 
-            placeholder="Search 468 animations... (/)" 
-            aria-label="Search animations in catalog"
-            value="${escapeHtml(searchQuery)}"
-            autocomplete="off"
-            spellcheck="false"
-          />
-          <button id="search-clear-btn" class="search-clear-btn" aria-label="Clear search">✕</button>
-        </div>
-
-        <!-- Filter & Scope Controls -->
-        <div class="sidebar-filter-dock">
-          <!-- Category Selector Dropdown -->
-          <div class="filter-row">
-            <select id="sidebar-category-select" class="sidebar-select" title="Filter by Category" aria-label="Filter by Category">
-              ${CATEGORIES.map(cat => `
-                <option value="${escapeHtml(cat.id)}" ${selectedCategory === cat.id ? 'selected' : ''}>
-                  ${cat.icon} ${escapeHtml(cat.name)}
-                </option>
-              `).join('')}
-            </select>
-
-            <select id="sidebar-sort-select" class="sidebar-select" title="Sort Order" aria-label="Sort Order">
-              <option value="featured" ${sortBy === 'featured' ? 'selected' : ''}>★ Featured</option>
-              <option value="alphabetical" ${sortBy === 'alphabetical' ? 'selected' : ''}>A–Z Name</option>
-              <option value="difficulty" ${sortBy === 'difficulty' ? 'selected' : ''}>⚡ Difficulty</option>
-              <option value="favorites" ${sortBy === 'favorites' ? 'selected' : ''}>♥ Favorites</option>
-            </select>
-          </div>
-
-          <!-- Scope & Favorites Filter Bar (No duplicate Live button) -->
-          <div class="filter-pills-row">
-            <button class="nav-scope-btn ${!favoritesOnly ? 'active' : ''}" data-status="all" aria-label="All animations">
-              All (${COMPONENTS.length})
-            </button>
-            <button class="nav-scope-btn fav-btn ${favoritesOnly ? 'active' : ''}" id="sidebar-fav-filter-btn" title="Show Favorites Only" aria-label="Favorites filter">
-              ♥ Favorites (${favorites.length})
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div class="sidebar-nav-scroll">
-        ${CATEGORIES.filter(cat => cat.id !== 'all').map(cat => {
-          const catComps = filtered.filter(c => c.category === cat.id);
-          if (catComps.length === 0) return '';
-
-          return `
-            <div class="sidebar-category-group">
-              <div class="category-group-header">
-                <span class="cat-title-text">${cat.icon} ${cat.name}</span>
-                <span class="cat-count-badge">${catComps.length}</span>
-              </div>
-              <ul class="component-nav-list">
-                ${catComps.map(comp => {
-                  const isFav = favorites.includes(comp.id);
-                  return `
-                    <li>
-                      <div class="component-nav-row ${comp.id === selectedComponentId ? 'active' : ''}">
-                        <button 
-                          class="component-nav-item" 
-                          data-id="${escapeHtml(comp.id)}"
-                        >
-                          <span class="comp-nav-name">${escapeHtml(comp.name)}</span>
-                        </button>
-                        <button 
-                          class="comp-fav-btn ${isFav ? 'is-fav' : ''}" 
-                          data-fav-id="${escapeHtml(comp.id)}" 
-                          title="${isFav ? 'Remove from favorites' : 'Add to favorites'}"
-                          aria-label="Favorite ${escapeHtml(comp.name)}"
-                        >
-                          ${isFav ? '♥' : '♡'}
-                        </button>
-                      </div>
-                    </li>
-                  `;
-                }).join('')}
-              </ul>
-            </div>
-          `;
-        }).join('')}
-
-        ${filtered.length === 0 ? `
-          <div style="padding: 2.5rem 1rem; text-align: center; color: var(--text-muted); font-size: 13px;">
-            <div style="font-size: 28px; margin-bottom: 8px;">🔍</div>
-            <p style="margin: 0 0 6px; color: var(--text-secondary); font-weight: 600;">No matching components found</p>
-            <p style="margin: 0; font-size: 11px;">Try clearing filters or adjusting your search term.</p>
-            <button id="sidebar-clear-filters-btn" class="btn btn-secondary" style="margin-top: 12px; font-size: 11px; padding: 4px 10px;">
-              Reset All Filters
-            </button>
-          </div>
-        ` : ''}
-      </div>
-    `;
-
-    // Restore previous scroll position so sidebar doesn't reset to top
-    const newScrollContainer = sidebarEl.querySelector('.sidebar-nav-scroll');
-    if (newScrollContainer && prevScrollTop) {
-      newScrollContainer.scrollTop = prevScrollTop;
-    }
-
-    // Bind event listeners
-    const searchInput = sidebarEl.querySelector('#component-search');
-    const clearBtn = sidebarEl.querySelector('#search-clear-btn');
-    const categorySelect = sidebarEl.querySelector('#sidebar-category-select');
-    const sortSelect = sidebarEl.querySelector('#sidebar-sort-select');
-    const resetFiltersBtn = sidebarEl.querySelector('#sidebar-clear-filters-btn');
-    const favFilterBtn = sidebarEl.querySelector('#sidebar-fav-filter-btn');
-
-    if (searchInput) {
-      searchInput.addEventListener('input', (e) => {
-        store.setState({ searchQuery: e.target.value });
-      });
-      if (document.activeElement?.id === 'component-search') {
-        const len = searchInput.value.length;
-        searchInput.setSelectionRange(len, len);
+    // Group in a single O(n) pass instead of 18x O(n) scans
+    const grouped = new Map();
+    for (const comp of filtered) {
+      let arr = grouped.get(comp.category);
+      if (!arr) {
+        arr = [];
+        grouped.set(comp.category, arr);
       }
+      arr.push(comp);
     }
 
-    if (clearBtn) {
-      clearBtn.addEventListener('click', () => {
-        sound.playClick();
-        store.setState({ searchQuery: '' });
-      });
+    if (filtered.length === 0) {
+      listContainer.innerHTML = `
+        <div style="padding: 2.5rem 1rem; text-align: center; color: var(--text-muted); font-size: 13px;">
+          <p style="margin: 0 0 6px; color: var(--text-secondary); font-weight: 600;">No matching components found</p>
+          <p style="margin: 0; font-size: 11px;">Try clearing filters or adjusting your search term.</p>
+          <button id="sidebar-clear-filters-btn" class="btn btn-secondary" style="margin-top: 12px; font-size: 11px; padding: 6px 12px;">
+            Reset All Filters
+          </button>
+        </div>
+      `;
+      return;
     }
 
-    if (categorySelect) {
-      categorySelect.addEventListener('change', (e) => {
-        sound.playClick();
-        store.setState({ selectedCategory: e.target.value });
-      });
+    listContainer.innerHTML = CATEGORIES.filter(cat => cat.id !== 'all').map(cat => {
+      const catComps = grouped.get(cat.id);
+      if (!catComps || catComps.length === 0) return '';
+
+      return `
+        <div class="sidebar-category-group">
+          <div class="category-group-header">
+            <span class="cat-title-text">${escapeHtml(cat.name)}</span>
+            <span class="cat-count-badge">${catComps.length}</span>
+          </div>
+          <ul class="component-nav-list">
+            ${catComps.map(comp => {
+              const isFav = favSet.has(comp.id);
+              return `
+                <li>
+                  <div class="component-nav-row ${comp.id === selectedComponentId ? 'active' : ''}">
+                    <button class="component-nav-item" data-id="${escapeHtml(comp.id)}">
+                      <span class="comp-nav-name">${escapeHtml(comp.name)}</span>
+                    </button>
+                    <button 
+                      class="comp-fav-btn ${isFav ? 'is-fav' : ''}" 
+                      data-fav-id="${escapeHtml(comp.id)}" 
+                      title="${isFav ? 'Remove from favorites' : 'Add to favorites'}"
+                      aria-label="Favorite ${escapeHtml(comp.name)}"
+                    >
+                      ${isFav ? '♥' : '♡'}
+                    </button>
+                  </div>
+                </li>
+              `;
+            }).join('')}
+          </ul>
+        </div>
+      `;
+    }).join('');
+
+    if (prevScrollTop) {
+      listContainer.scrollTop = prevScrollTop;
     }
-
-    if (sortSelect) {
-      sortSelect.addEventListener('change', (e) => {
-        sound.playClick();
-        store.setState({ sortBy: e.target.value });
-      });
-    }
-
-    if (resetFiltersBtn) {
-      resetFiltersBtn.addEventListener('click', () => {
-        sound.playClick();
-        store.setState({
-          searchQuery: '',
-          selectedCategory: 'all',
-          filterStatus: 'all',
-          favoritesOnly: false
-        });
-      });
-    }
-
-    if (favFilterBtn) {
-      favFilterBtn.addEventListener('click', () => {
-        sound.playClick();
-        store.setState({ favoritesOnly: !store.getState().favoritesOnly });
-      });
-    }
-
-    // Status filter buttons
-    sidebarEl.querySelectorAll('.nav-scope-btn[data-status]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        sound.playClick();
-        const status = btn.getAttribute('data-status');
-        store.setState({ filterStatus: status, favoritesOnly: false });
-      });
-    });
-
-    // Component selection click
-    sidebarEl.querySelectorAll('.component-nav-item').forEach(btn => {
-      btn.addEventListener('click', () => {
-        sound.playClick();
-        const id = btn.getAttribute('data-id');
-        const comp = COMPONENTS.find(c => c.id === id);
-        if (comp) {
-          store.setState({ 
-            selectedComponentId: id,
-            componentProps: { ...comp.defaultProps },
-            sidebarOpen: false,
-            playgroundMode: 'inspector'
-          });
-          window.location.hash = `playground/${id}`;
-        }
-      });
-    });
-
-    // Favorite heart click
-    sidebarEl.querySelectorAll('.comp-fav-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        sound.playPop();
-        const id = btn.getAttribute('data-fav-id');
-        toggleFavorite(id);
-      });
-    });
   };
 
-  render();
+  // Debounced search input (preserves focus and avoids 468-row churn per keystroke)
+  let searchDebounce = null;
+  if (searchInput) {
+    searchInput.addEventListener('input', (e) => {
+      const nextVal = e.target.value;
+      clearTimeout(searchDebounce);
+      searchDebounce = setTimeout(() => {
+        store.setState({ searchQuery: nextVal });
+      }, 80);
+    });
+  }
 
-  store.subscribe((state, prev) => {
+  if (clearBtn) {
+    clearBtn.addEventListener('click', () => {
+      clearTimeout(searchDebounce);
+      sound.playClick();
+      if (searchInput) {
+        searchInput.value = '';
+        searchInput.focus();
+      }
+      store.setState({ searchQuery: '' });
+    });
+  }
+
+  if (categorySelect) {
+    categorySelect.addEventListener('change', (e) => {
+      sound.playClick();
+      store.setState({ selectedCategory: e.target.value });
+    });
+  }
+
+  if (sortSelect) {
+    sortSelect.addEventListener('change', (e) => {
+      sound.playClick();
+      store.setState({ sortBy: e.target.value });
+    });
+  }
+
+  if (allFilterBtn) {
+    allFilterBtn.addEventListener('click', () => {
+      sound.playClick();
+      store.setState({ filterStatus: 'all', favoritesOnly: false });
+    });
+  }
+
+  if (favFilterBtn) {
+    favFilterBtn.addEventListener('click', () => {
+      sound.playClick();
+      store.setState({ favoritesOnly: !store.getState().favoritesOnly });
+    });
+  }
+
+  // Single delegated click listener for all 468 rows + reset button
+  listContainer.addEventListener('click', (e) => {
+    const resetBtn = e.target.closest('#sidebar-clear-filters-btn');
+    if (resetBtn) {
+      clearTimeout(searchDebounce);
+      sound.playClick();
+      if (searchInput) searchInput.value = '';
+      store.setState({
+        searchQuery: '',
+        selectedCategory: 'all',
+        filterStatus: 'all',
+        favoritesOnly: false
+      });
+      return;
+    }
+
+    const favBtn = e.target.closest('.comp-fav-btn');
+    if (favBtn) {
+      e.stopPropagation();
+      sound.playPop();
+      toggleFavorite(favBtn.getAttribute('data-fav-id'));
+      return;
+    }
+
+    const navItem = e.target.closest('.component-nav-item');
+    if (navItem) {
+      sound.playClick();
+      const id = navItem.getAttribute('data-id');
+      const comp = COMPONENTS.find(c => c.id === id);
+      if (comp) {
+        store.setState({
+          selectedComponentId: id,
+          componentProps: { ...comp.defaultProps },
+          sidebarOpen: false,
+          playgroundMode: 'inspector',
+          mobileTab: 'preview'
+        });
+        window.location.hash = `playground/${id}`;
+      }
+    }
+  });
+
+  renderList();
+
+  const unsubscribe = store.subscribe((state, prev) => {
     if (
       state.searchQuery !== prev?.searchQuery ||
       state.selectedCategory !== prev?.selectedCategory ||
@@ -284,7 +312,12 @@ export function setupNavigation(sidebarEl, store) {
       state.favoritesOnly !== prev?.favoritesOnly ||
       state.favorites !== prev?.favorites
     ) {
-      render();
+      renderList();
     }
   });
+
+  return () => {
+    clearTimeout(searchDebounce);
+    unsubscribe();
+  };
 }

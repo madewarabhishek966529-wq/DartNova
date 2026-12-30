@@ -1,6 +1,6 @@
 /**
  * DartNova Application Main Entry Point
- * Modern UI initialization: Command Palette, Ambient Spotlight, Audio Feedback, and Theme Switching
+ * Modern UI initialization: Command Palette, Ambient Spotlight, Audio Feedback, and Responsive Layout
  */
 
 import { store } from './state.js';
@@ -53,41 +53,7 @@ document.addEventListener('DOMContentLoaded', () => {
   setupMouseGlow();
   setupCommandPalette(store);
 
-  // 4. Accent Theme Switcher
-  let savedTheme = 'lime';
-  try {
-    savedTheme = localStorage.getItem('dartnova_theme') || 'lime';
-  } catch (err) {
-    console.warn('Theme preference unavailable in localStorage:', err);
-  }
-  if (savedTheme !== 'lime') {
-    document.documentElement.setAttribute('data-theme', savedTheme);
-  }
-
-  const accentButtons = document.querySelectorAll('.accent-dot-btn');
-  accentButtons.forEach(btn => {
-    const theme = btn.getAttribute('data-theme');
-    btn.classList.toggle('active', theme === savedTheme);
-
-    btn.addEventListener('click', () => {
-      sound.playClick();
-      accentButtons.forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-
-      if (theme === 'lime') {
-        document.documentElement.removeAttribute('data-theme');
-      } else {
-        document.documentElement.setAttribute('data-theme', theme);
-      }
-      try {
-        localStorage.setItem('dartnova_theme', theme);
-      } catch (err) {
-        console.warn('Unable to persist theme preference:', err);
-      }
-    });
-  });
-
-  // 5. Audio Toggle in Header
+  // 4. Audio Toggle in Header
   const soundBtn = document.querySelector('#sound-toggle-btn');
   if (soundBtn) {
     const updateSoundBtn = () => {

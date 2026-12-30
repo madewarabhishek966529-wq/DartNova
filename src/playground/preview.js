@@ -9,6 +9,7 @@ export function setupPreview(workspaceEl, store) {
 
   let activeComponentInstance = null;
   let activeControlsCleanup = null;
+  let galleryObserver = null;
   const activeGalleryInstances = new Map();
 
   const cleanupActiveComponent = () => {
@@ -30,6 +31,10 @@ export function setupPreview(workspaceEl, store) {
   };
 
   const cleanupGallery = () => {
+    if (galleryObserver) {
+      galleryObserver.disconnect();
+      galleryObserver = null;
+    }
     for (const [id, inst] of activeGalleryInstances.entries()) {
       if (inst && typeof inst.destroy === 'function') {
         try { inst.destroy(); } catch (err) {
@@ -56,16 +61,36 @@ export function setupPreview(workspaceEl, store) {
     }
   };
 
+  const renderModeSwitcherHtml = (activeMode) => `
+    <div class="toolbar-btn-group" title="Presentation Mode" role="group" aria-label="Presentation mode">
+      <button class="toolbar-tool-btn ${activeMode === 'inspector' ? 'active' : ''}" data-playground-mode="inspector" title="Focused Single Inspector">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+        </svg>
+        <span>Inspector</span>
+      </button>
+      <button class="toolbar-tool-btn ${activeMode === 'gallery' ? 'active' : ''}" data-playground-mode="gallery" title="Visual Bento Grid Explorer">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+          <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+          <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+          <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+        </svg>
+        <span>Gallery</span>
+      </button>
+    </div>
+  `;
+
   const render = () => {
-    const { 
+    const {
       currentView = 'landing',
-      selectedComponentId, 
+      selectedComponentId,
       selectedCategory = 'all',
       searchQuery = '',
       filterStatus = 'all',
       favoritesOnly = false,
-      previewMode = 'desktop', 
-      canvasBg = 'default', 
+      previewMode = 'desktop',
+      canvasBg = 'default',
       playgroundMode = 'inspector',
       componentProps = {},
       favorites = []
@@ -79,8 +104,10 @@ export function setupPreview(workspaceEl, store) {
       return;
     }
 
+    const safeCanvasBg = canvasBg === 'light' ? 'light' : 'default';
+
     // =========================================================================
-    // MODE B: VISUAL GALLERY / BENTO GRID EXPLORER (FEATURE DN-F04)
+    // MODE B: VISUAL GALLERY / BENTO GRID EXPLORER (LAZY-MOUNTED)
     // =========================================================================
     if (playgroundMode === 'gallery') {
       cleanupActiveComponent();
@@ -90,42 +117,35 @@ export function setupPreview(workspaceEl, store) {
       const query = searchQuery.toLowerCase().trim();
       const filtered = COMPONENTS.filter(comp => {
         const matchesCategory = selectedCategory === 'all' || comp.category === selectedCategory;
-        const matchesStatus = filterStatus === 'all' || 
+        const matchesStatus = filterStatus === 'all' ||
           (filterStatus === 'complete' && comp.status === 'complete') ||
           (filterStatus === 'planned' && comp.status === 'planned');
         const matchesFav = !favoritesOnly || favorites.includes(comp.id);
-        const matchesQuery = !query || 
-          comp.name.toLowerCase().includes(query) || 
+        const matchesQuery = !query ||
+          comp.name.toLowerCase().includes(query) ||
           comp.description.toLowerCase().includes(query) ||
           comp.category.toLowerCase().includes(query);
         return matchesCategory && matchesStatus && matchesFav && matchesQuery;
       });
 
-      const currentCatObj = CATEGORIES.find(c => c.id === selectedCategory) || { name: 'All Categories', icon: '⚡' };
+      const currentCatObj = CATEGORIES.find(c => c.id === selectedCategory) || { name: 'All Categories', icon: '' };
+      const compMap = new Map(filtered.map(c => [c.id, c]));
 
       workspaceEl.innerHTML = `
         <div class="playground-gallery-container">
           <div class="gallery-header-row">
             <div class="gallery-title-wrap">
               <div class="gallery-title">
-                <span>${currentCatObj.icon} ${escapeHtml(currentCatObj.name)}</span>
+                <span>${escapeHtml(currentCatObj.name)}</span>
                 <span class="gallery-count-badge">${filtered.length} animations</span>
               </div>
-              <p style="font-size:12px; color:var(--text-secondary); margin:0;">
-                Click any component card to test its interactive controls and copy pure Flutter Dart code.
+              <p class="gallery-subtitle">
+                Select any card to customize parameters and inspect its Flutter Dart code.
               </p>
             </div>
 
-            <div class="workspace-toolbar">
-              <!-- Presentation Mode Switcher -->
-              <div class="toolbar-btn-group" title="Presentation Mode" role="group">
-                <button class="toolbar-tool-btn" data-playground-mode="inspector" title="Focused Single Inspector">
-                  <span>⚡ Inspector</span>
-                </button>
-                <button class="toolbar-tool-btn active" data-playground-mode="gallery" title="Visual Bento Grid Explorer">
-                  <span>🎴 Visual Gallery</span>
-                </button>
-              </div>
+            <div class="gallery-toolbar">
+              ${renderModeSwitcherHtml('gallery')}
             </div>
           </div>
 
@@ -136,17 +156,17 @@ export function setupPreview(workspaceEl, store) {
                 <div class="gallery-card" data-comp-id="${escapeHtml(comp.id)}">
                   <div class="gallery-card-header">
                     <span class="gallery-card-title">${escapeHtml(comp.name)}</span>
-                    <button class="comp-fav-btn ${isFav ? 'is-fav' : ''}" data-fav-id="${escapeHtml(comp.id)}" title="Favorite">
+                    <button class="comp-fav-btn ${isFav ? 'is-fav' : ''}" data-fav-id="${escapeHtml(comp.id)}" title="${isFav ? 'Remove from favorites' : 'Add to favorites'}" aria-label="Favorite ${escapeHtml(comp.name)}">
                       <span>${isFav ? '♥' : '♡'}</span>
                     </button>
                   </div>
 
-                  <div class="gallery-card-preview" id="gallery-card-preview-${escapeHtml(comp.id)}"></div>
+                  <div class="gallery-card-preview" data-preview-id="${escapeHtml(comp.id)}"></div>
 
                   <div class="gallery-card-footer">
                     <span class="gallery-card-category">${escapeHtml(comp.category)}</span>
-                    <button class="btn btn-primary btn-sm gallery-inspect-btn" data-id="${escapeHtml(comp.id)}" style="padding:4px 10px; font-size:11px;">
-                      <span>Inspect & Code</span>
+                    <button class="btn btn-primary btn-sm gallery-inspect-btn" data-id="${escapeHtml(comp.id)}">
+                      <span>Inspect &amp; Code</span>
                       <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <polyline points="9 18 15 12 9 6"></polyline>
                       </svg>
@@ -159,20 +179,67 @@ export function setupPreview(workspaceEl, store) {
         </div>
       `;
 
-      // Mount mini visualizers for cards
-      filtered.forEach(comp => {
-        const box = workspaceEl.querySelector(`#gallery-card-preview-${comp.id}`);
-        if (box && comp.render) {
-          try {
-            const inst = comp.render(box, { ...comp.defaultProps });
-            activeGalleryInstances.set(comp.id, inst);
-          } catch (e) {
-            console.warn('Gallery card mount warning:', comp.id, e);
-          }
+      const mountGalleryCard = (box) => {
+        const id = box.getAttribute('data-preview-id');
+        if (!id || activeGalleryInstances.has(id)) return;
+        const comp = compMap.get(id);
+        if (!comp?.render) return;
+        try {
+          const inst = comp.render(box, { ...comp.defaultProps });
+          activeGalleryInstances.set(id, inst);
+        } catch (e) {
+          console.warn('Gallery card mount warning:', id, e);
         }
-      });
+      };
 
-      // Bind mode switcher
+      const unmountGalleryCard = (box) => {
+        const id = box.getAttribute('data-preview-id');
+        if (!id || !activeGalleryInstances.has(id)) return;
+        const inst = activeGalleryInstances.get(id);
+        if (inst && typeof inst.destroy === 'function') {
+          try { inst.destroy(); } catch (_) {}
+        }
+        activeGalleryInstances.delete(id);
+        box.innerHTML = '';
+      };
+
+      const previewBoxes = workspaceEl.querySelectorAll('.gallery-card-preview');
+      if (typeof IntersectionObserver !== 'undefined') {
+        galleryObserver = new IntersectionObserver((entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              mountGalleryCard(entry.target);
+            } else {
+              unmountGalleryCard(entry.target);
+            }
+          }
+        }, { rootMargin: '240px 0px' });
+        previewBoxes.forEach(box => galleryObserver.observe(box));
+      } else {
+        // Fallback for non-browser test DOMs: cap initial synchronous mount
+        Array.from(previewBoxes).slice(0, 24).forEach(mountGalleryCard);
+      }
+
+      const openInInspector = (id, openCode = false) => {
+        const comp = compMap.get(id) || getComponentById(id);
+        if (!comp) return;
+        sound.playClick();
+        store.setState({
+          selectedComponentId: comp.id,
+          componentProps: { ...comp.defaultProps },
+          playgroundMode: 'inspector',
+          codeViewerOpen: openCode,
+          mobileTab: openCode ? 'code' : 'preview'
+        });
+        window.location.hash = `playground/${comp.id}`;
+        if (openCode) {
+          setTimeout(() => {
+            const codePanel = document.querySelector('.playground-code-panel');
+            if (codePanel) codePanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }, 80);
+        }
+      };
+
       workspaceEl.querySelectorAll('[data-playground-mode]').forEach(btn => {
         btn.addEventListener('click', () => {
           sound.playClick();
@@ -180,35 +247,28 @@ export function setupPreview(workspaceEl, store) {
         });
       });
 
-      // Bind Inspect & Code button on cards
-      workspaceEl.querySelectorAll('.gallery-inspect-btn').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          sound.playClick();
-          const id = btn.getAttribute('data-id');
-          store.setState({ 
-            selectedComponentId: id, 
-            playgroundMode: 'inspector',
-            codeViewerOpen: true 
-          });
-          setTimeout(() => {
-            const codePanel = document.querySelector('.playground-code-panel');
-            if (codePanel) {
-              codePanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }
-          }, 80);
+      const gridEl = workspaceEl.querySelector('.playground-gallery-grid');
+      if (gridEl) {
+        gridEl.addEventListener('click', (e) => {
+          const favBtn = e.target.closest('[data-fav-id]');
+          if (favBtn) {
+            e.stopPropagation();
+            sound.playPop();
+            toggleFavorite(favBtn.getAttribute('data-fav-id'));
+            return;
+          }
+          const inspectBtn = e.target.closest('.gallery-inspect-btn');
+          if (inspectBtn) {
+            e.stopPropagation();
+            openInInspector(inspectBtn.getAttribute('data-id'), true);
+            return;
+          }
+          const card = e.target.closest('.gallery-card');
+          if (card) {
+            openInInspector(card.getAttribute('data-comp-id'), false);
+          }
         });
-      });
-
-      // Bind card favorites
-      workspaceEl.querySelectorAll('[data-fav-id]').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          sound.playPop();
-          const id = btn.getAttribute('data-fav-id');
-          toggleFavorite(id);
-        });
-      });
+      }
 
       return;
     }
@@ -224,102 +284,103 @@ export function setupPreview(workspaceEl, store) {
 
     workspaceEl.innerHTML = `
       <div class="workspace-header">
-        <div class="workspace-header-info">
-          <div class="workspace-header-title-row">
-            <h2 class="workspace-title">${escapeHtml(comp.name)}</h2>
-            <span class="badge" style="font-size:10px; font-family:var(--font-mono); text-transform:uppercase; letter-spacing:0.05em;">${escapeHtml(comp.category)}</span>
-            <span class="badge" style="font-size:10px; font-family:var(--font-mono); background: rgba(56, 189, 248, 0.12); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3);">Flutter 3.x+</span>
-            <span class="badge" style="font-size:10px; font-family:var(--font-mono); background: rgba(34, 197, 94, 0.12); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.3);">0 Pub Deps</span>
-
-            <button id="workspace-fav-btn" class="workspace-fav-btn ${isFav ? 'is-fav' : ''}" title="${isFav ? 'Remove from favorites' : 'Add to favorites'}" aria-label="Toggle favorite">
-              <span>${isFav ? '♥ Favorited' : '♡ Add Favorite'}</span>
-            </button>
+        <div class="workspace-header-top">
+          <div class="workspace-header-info">
+            <div class="workspace-header-title-row">
+              <h2 class="workspace-title">${escapeHtml(comp.name)}</h2>
+              <span class="badge workspace-cat-badge">${escapeHtml(comp.category)}</span>
+            </div>
+            <p class="workspace-description">${escapeHtml(comp.description)}</p>
           </div>
-          <p class="workspace-description">${escapeHtml(comp.description)}</p>
+
+          <button id="workspace-fav-btn" class="workspace-fav-btn ${isFav ? 'is-fav' : ''}" title="${isFav ? 'Remove from favorites' : 'Add to favorites'}" aria-label="Toggle favorite">
+            <span>${isFav ? '♥ Favorited' : '♡ Favorite'}</span>
+          </button>
         </div>
 
         <div class="workspace-toolbar">
-          <!-- Presentation Mode Switcher -->
-          <div class="toolbar-btn-group" title="Presentation Mode" role="group">
-            <button class="toolbar-tool-btn active" data-playground-mode="inspector" title="Focused Single Inspector">
-              <span>⚡ Inspector</span>
-            </button>
-            <button class="toolbar-tool-btn" data-playground-mode="gallery" title="Visual Bento Grid Explorer">
-              <span>🎴 Visual Gallery</span>
-            </button>
+          <div class="toolbar-cluster">
+            ${renderModeSwitcherHtml('inspector')}
+
+            <!-- Viewport Mode (desktop / tablet screens) -->
+            <div class="toolbar-btn-group toolbar-viewport-group" title="Preview Viewport Frame" role="group" aria-label="Viewport size">
+              <button class="toolbar-tool-btn ${previewMode === 'desktop' ? 'active' : ''}" data-mode="desktop" aria-label="Fluid viewport">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+                  <line x1="8" y1="21" x2="16" y2="21"></line>
+                  <line x1="12" y1="17" x2="12" y2="21"></line>
+                </svg>
+                <span>Fluid</span>
+              </button>
+              <button class="toolbar-tool-btn ${previewMode === 'tablet' ? 'active' : ''}" data-mode="tablet" aria-label="Tablet viewport">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="4" y="2" width="16" height="20" rx="2"></rect>
+                  <line x1="12" y1="18" x2="12.01" y2="18"></line>
+                </svg>
+                <span>Tablet</span>
+              </button>
+              <button class="toolbar-tool-btn ${previewMode === 'mobile' ? 'active' : ''}" data-mode="mobile" aria-label="Phone viewport">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="5" y="2" width="14" height="20" rx="2"></rect>
+                  <line x1="12" y1="18" x2="12.01" y2="18"></line>
+                </svg>
+                <span>Phone</span>
+              </button>
+            </div>
+
+            <!-- Canvas Background Surface Toggle (Dark / Light) -->
+            <div class="toolbar-btn-group" title="Canvas Background Surface" role="group" aria-label="Canvas surface">
+              <button class="toolbar-tool-btn ${safeCanvasBg === 'default' ? 'active' : ''}" data-bg="default" title="Dark Canvas" aria-label="Dark canvas">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                </svg>
+                <span>Dark</span>
+              </button>
+              <button class="toolbar-tool-btn ${safeCanvasBg === 'light' ? 'active' : ''}" data-bg="light" title="Light Canvas" aria-label="Light canvas">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="5"></circle>
+                  <line x1="12" y1="1" x2="12" y2="3"></line>
+                  <line x1="12" y1="21" x2="12" y2="23"></line>
+                  <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                  <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                  <line x1="1" y1="12" x2="3" y2="12"></line>
+                  <line x1="21" y1="12" x2="23" y2="12"></line>
+                  <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                  <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+                </svg>
+                <span>Light</span>
+              </button>
+            </div>
           </div>
 
-          <!-- Viewport Mode -->
-          <div class="toolbar-btn-group" title="Preview Viewport Frame" role="group" aria-label="Viewport size">
-            <button class="toolbar-tool-btn ${previewMode === 'desktop' ? 'active' : ''}" data-mode="desktop" aria-label="Fluid viewport">
+          <div class="toolbar-actions">
+            <!-- Replay Animation Button -->
+            <button id="toolbar-replay-btn" class="btn btn-secondary toolbar-action-btn" title="Replay Animation (R)" aria-label="Replay Animation">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="2" y="3" width="20" height="14" rx="2"></rect>
-                <line x1="8" y1="21" x2="16" y2="21"></line>
-                <line x1="12" y1="17" x2="12" y2="21"></line>
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
               </svg>
-              <span>Fluid</span>
+              <span>Replay</span>
             </button>
-            <button class="toolbar-tool-btn ${previewMode === 'tablet' ? 'active' : ''}" data-mode="tablet" aria-label="Tablet viewport">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="4" y="2" width="16" height="20" rx="2"></rect>
-                <line x1="12" y1="18" x2="12.01" y2="18"></line>
-              </svg>
-              <span>Tablet</span>
+
+            <!-- Reset Properties -->
+            <button id="toolbar-reset-btn" class="btn btn-ghost toolbar-action-btn" title="Reset Animation Properties" aria-label="Reset Properties">
+              <span>Reset</span>
             </button>
-            <button class="toolbar-tool-btn ${previewMode === 'mobile' ? 'active' : ''}" data-mode="mobile" aria-label="Phone viewport">
+
+            <!-- View Code Button -->
+            <button id="toolbar-view-code-btn" class="btn btn-primary toolbar-action-btn" title="Scroll down to Flutter Code" aria-label="View Code">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="5" y="2" width="14" height="20" rx="2"></rect>
-                <line x1="12" y1="18" x2="12.01" y2="18"></line>
+                <polyline points="16 18 22 12 16 6"></polyline>
+                <polyline points="8 6 2 12 8 18"></polyline>
               </svg>
-              <span>Phone</span>
+              <span>View Code</span>
             </button>
           </div>
-
-          <!-- Canvas Background Surface Toggle (Feature DN-F05) -->
-          <div class="toolbar-btn-group" title="Canvas Background Surface" role="group" aria-label="Canvas surface">
-            <button class="toolbar-tool-btn ${canvasBg === 'default' ? 'active' : ''}" data-bg="default" title="Dark Canvas">
-              <span>🌙 Dark</span>
-            </button>
-            <button class="toolbar-tool-btn ${canvasBg === 'light' ? 'active' : ''}" data-bg="light" title="Clean Light Surface">
-              <span>☀️ Light</span>
-            </button>
-            <button class="toolbar-tool-btn ${canvasBg === 'black' ? 'active' : ''}" data-bg="black" title="AMOLED Black">
-              <span>⬛ AMOLED</span>
-            </button>
-            <button class="toolbar-tool-btn ${canvasBg === 'grid' ? 'active' : ''}" data-bg="grid" title="Blueprint Grid">
-              <span>📐 Grid</span>
-            </button>
-          </div>
-
-          <!-- Replay Animation Button -->
-          <button id="toolbar-replay-btn" class="btn btn-secondary" style="padding: 5px 12px; font-size: 12px;" title="Replay Animation (R)" aria-label="Replay Animation">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polyline points="23 4 23 10 17 10"></polyline>
-              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
-            </svg>
-            <span>Replay</span>
-          </button>
-
-          <!-- View Code Button (Smooth Scroll to Flutter Code on Down Side) -->
-          <button id="toolbar-view-code-btn" class="btn btn-primary" style="padding: 5px 14px; font-size: 12px;" title="Scroll down to Flutter Code" aria-label="View Code">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polyline points="16 18 22 12 16 6"></polyline>
-              <polyline points="8 6 2 12 8 18"></polyline>
-            </svg>
-            <span>View Code</span>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="margin-left: 2px;">
-              <polyline points="6 9 12 15 18 9"></polyline>
-            </svg>
-          </button>
-
-          <!-- Reset Properties -->
-          <button id="toolbar-reset-btn" class="btn btn-ghost" style="padding: 5px 10px; font-size: 12px;" title="Reset Animation Properties" aria-label="Reset Properties">
-            <span>Reset</span>
-          </button>
         </div>
       </div>
 
-      <div class="preview-canvas-wrapper canvas-bg-${canvasBg}">
+      <div class="preview-canvas-wrapper canvas-bg-${safeCanvasBg}">
         <div class="preview-viewport-frame mode-${previewMode}">
           <div class="window-frame" style="width:100%; height:100%; display:flex; flex-direction:column;">
             <div class="window-titlebar">
@@ -329,9 +390,9 @@ export function setupPreview(workspaceEl, store) {
                 <span class="window-dot max"></span>
               </div>
               <span class="window-title">${escapeHtml(comp.id)}.dart — Live Preview</span>
-              <span style="font-size:10px; color:var(--accent-primary); font-family:var(--font-mono);">60–120 FPS</span>
+              <span class="window-fps-tag">60–120 FPS</span>
             </div>
-            <div id="preview-canvas-container" style="flex:1; width:100%; display:flex; align-items:center; justify-content:center; position:relative; overflow:hidden;"></div>
+            <div id="preview-canvas-container"></div>
           </div>
         </div>
       </div>
@@ -347,7 +408,6 @@ export function setupPreview(workspaceEl, store) {
       </div>
     `;
 
-    // Bind mode switcher
     workspaceEl.querySelectorAll('[data-playground-mode]').forEach(btn => {
       btn.addEventListener('click', () => {
         sound.playClick();
@@ -355,7 +415,6 @@ export function setupPreview(workspaceEl, store) {
       });
     });
 
-    // Bind toolbar viewport actions
     workspaceEl.querySelectorAll('[data-mode]').forEach(btn => {
       btn.addEventListener('click', () => {
         sound.playClick();
@@ -363,16 +422,14 @@ export function setupPreview(workspaceEl, store) {
       });
     });
 
-    // Bind canvas background surface toggles
     workspaceEl.querySelectorAll('[data-bg]').forEach(btn => {
       btn.addEventListener('click', () => {
         sound.playClick();
-        const bg = btn.getAttribute('data-bg');
+        const bg = btn.getAttribute('data-bg') === 'light' ? 'light' : 'default';
         store.setState({ canvasBg: bg });
       });
     });
 
-    // Bind Replay Animation
     const replayBtn = workspaceEl.querySelector('#toolbar-replay-btn');
     if (replayBtn) {
       replayBtn.addEventListener('click', () => {
@@ -394,7 +451,6 @@ export function setupPreview(workspaceEl, store) {
       }
     };
 
-    // Bind View Code button -> Smoothly scrolls down to the code panel
     const viewCodeBtn = workspaceEl.querySelector('#toolbar-view-code-btn');
     if (viewCodeBtn) {
       viewCodeBtn.addEventListener('click', () => {
@@ -404,7 +460,6 @@ export function setupPreview(workspaceEl, store) {
       });
     }
 
-    // Bind Scroll Hint
     const scrollHint = workspaceEl.querySelector('#workspace-scroll-hint');
     if (scrollHint) {
       scrollHint.addEventListener('click', () => {
@@ -416,12 +471,12 @@ export function setupPreview(workspaceEl, store) {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           sound.playClick();
+          store.setState({ codeViewerOpen: true, mobileTab: 'code' });
           scrollToCode();
         }
       });
     }
 
-    // Reset button
     const resetBtn = workspaceEl.querySelector('#toolbar-reset-btn');
     if (resetBtn) {
       resetBtn.addEventListener('click', () => {
@@ -430,7 +485,6 @@ export function setupPreview(workspaceEl, store) {
       });
     }
 
-    // Favorite toggle button
     const favBtn = workspaceEl.querySelector('#workspace-fav-btn');
     if (favBtn) {
       favBtn.addEventListener('click', () => {
@@ -455,7 +509,7 @@ export function setupPreview(workspaceEl, store) {
   const unsubscribe = store.subscribe((state, prev) => {
     if (
       state.currentView !== prev?.currentView ||
-      state.selectedComponentId !== prev?.selectedComponentId || 
+      state.selectedComponentId !== prev?.selectedComponentId ||
       state.favorites !== prev?.favorites ||
       state.playgroundMode !== prev?.playgroundMode ||
       (state.playgroundMode === 'gallery' && (
@@ -477,11 +531,12 @@ export function setupPreview(workspaceEl, store) {
         });
       }
     } else if (state.canvasBg !== prev?.canvasBg) {
+      const safeBg = state.canvasBg === 'light' ? 'light' : 'default';
       const canvasWrapper = workspaceEl.querySelector('.preview-canvas-wrapper');
       if (canvasWrapper) {
-        canvasWrapper.className = `preview-canvas-wrapper canvas-bg-${state.canvasBg}`;
+        canvasWrapper.className = `preview-canvas-wrapper canvas-bg-${safeBg}`;
         workspaceEl.querySelectorAll('[data-bg]').forEach(b => {
-          b.classList.toggle('active', b.getAttribute('data-bg') === state.canvasBg);
+          b.classList.toggle('active', b.getAttribute('data-bg') === safeBg);
         });
       }
     } else if (JSON.stringify(state.componentProps) !== JSON.stringify(prev?.componentProps)) {

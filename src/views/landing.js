@@ -1,12 +1,12 @@
 /**
  * DartNova Landing Page View
- * Simplified, developer-focused home screen with essential hero, search,
- * curated featured Flutter animations, simple category navigation, and direct code viewer links.
+ * Developer-focused home screen with hero, search, curated featured Flutter animations,
+ * workflow overview, and direct playground/code links.
  */
 
-import { COMPONENTS, CATEGORIES } from '../registry/components.js';
+import { COMPONENTS } from '../registry/components.js';
 import { sound } from '../utils/audio.js';
-import { isFavorite, toggleFavorite, getFavorites, subscribeFavorites } from '../utils/favorites.js';
+import { toggleFavorite, getFavorites, subscribeFavorites } from '../utils/favorites.js';
 import { escapeHtml } from '../utils/security.js';
 
 // Curated 6 standout featured components for the home screen
@@ -131,7 +131,7 @@ export function renderLandingView(containerEl, store) {
 
         <div class="featured-browse-all">
           <a href="#playground" class="btn btn-secondary btn-lg" id="browse-all-library-btn">
-            <span>Browse All 468 Animations in Playground</span>
+            <span>Browse All ${COMPONENTS.length} Animations in Playground</span>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <line x1="5" y1="12" x2="19" y2="12"></line>
               <polyline points="12 5 19 12 12 19"></polyline>
@@ -140,41 +140,7 @@ export function renderLandingView(containerEl, store) {
         </div>
       </section>
 
-      <!-- 3. SIMPLE CATEGORY NAVIGATION -->
-      <section class="categories-section" id="categories-showcase">
-        <div class="section-header">
-          <span class="section-tag">Library Structure</span>
-          <h2 class="section-title">Explore by Category</h2>
-          <p class="section-desc">
-            Discover animations organized into 18 specialized motion categories. Click any category to view its components.
-          </p>
-        </div>
-
-        <div class="categories-simple-grid">
-          ${CATEGORIES.filter(c => c.id !== 'all').map(cat => {
-            const count = COMPONENTS.filter(c => c.category === cat.id).length;
-            return `
-              <div class="category-card-simple" data-cat-id="${escapeHtml(cat.id)}">
-                <div class="cat-card-header">
-                  <div class="cat-card-icon">${cat.icon}</div>
-                  <span class="cat-card-count">${count} widgets</span>
-                </div>
-                <h4 class="cat-card-name">${escapeHtml(cat.name)}</h4>
-                <p class="cat-card-desc">${escapeHtml(cat.description || `Production-ready ${cat.name.toLowerCase()} for Flutter apps.`)}</p>
-                <div class="cat-card-link">
-                  <span>Explore category</span>
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <line x1="5" y1="12" x2="19" y2="12"></line>
-                    <polyline points="12 5 19 12 12 19"></polyline>
-                  </svg>
-                </div>
-              </div>
-            `;
-          }).join('')}
-        </div>
-      </section>
-
-      <!-- 4. DEVELOPER WORKFLOW -->
+      <!-- 3. DEVELOPER WORKFLOW -->
       <section class="workflow-section">
         <div class="workflow-inner">
           <div class="section-header">
@@ -227,9 +193,9 @@ export function renderLandingView(containerEl, store) {
               <div class="footer-column">
                 <h5 class="footer-column-title">Navigation</h5>
                 <ul class="footer-nav">
-                  <li><a href="#playground">All 468 Animations</a></li>
+                  <li><a href="#playground">All ${COMPONENTS.length} Animations</a></li>
                   <li><a href="#favorites">Favorites</a></li>
-                  <li><a href="#categories-showcase">18 Categories</a></li>
+                  <li><a href="#featured-animations">Featured</a></li>
                 </ul>
               </div>
 
@@ -247,7 +213,7 @@ export function renderLandingView(containerEl, store) {
 
           <div class="footer-bottom">
             <span>&copy; ${new Date().getFullYear()} DartNova. Released under the MIT License.</span>
-            <span>468 Flutter Animations · Zero External Pub Dependencies</span>
+            <span>${COMPONENTS.length} Flutter Animations · Zero External Pub Dependencies</span>
           </div>
         </div>
       </footer>
@@ -432,19 +398,6 @@ export function renderLandingView(containerEl, store) {
       }
     });
   }
-
-  // Category navigation clicks -> Navigate to playground filtered by category
-  containerEl.querySelectorAll('.category-card-simple').forEach(card => {
-    card.addEventListener('click', () => {
-      sound.playClick();
-      const catId = card.getAttribute('data-cat-id');
-      store.setState({
-        selectedCategory: catId,
-        currentView: 'playground'
-      });
-      window.location.hash = 'playground';
-    });
-  });
 
   // Re-render featured cards when favorites change while landing is active
   subscribeFavorites(() => {

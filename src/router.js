@@ -53,38 +53,29 @@ export function setupRouter(store) {
         }, 120);
       }
     } else if (mainRoute === 'categories' || mainRoute === 'categories-showcase') {
-      if (store.getState().currentView === 'landing') {
-        scrollToSection('#categories-showcase');
-      } else {
-        store.setState({ currentView: 'landing' });
-        setTimeout(() => {
-          scrollToSection('#categories-showcase');
-        }, 120);
-      }
+      const compId = store.getState().selectedComponentId || 'pop-button';
+      const comp = getComponentById(compId);
+      store.setState({
+        currentView: 'playground',
+        selectedComponentId: comp.id,
+        componentProps: { ...comp.defaultProps },
+        favoritesOnly: false
+      });
     } else {
       store.setState({ currentView: 'landing' });
     }
   };
 
-  // Intercept anchor clicks so clicking when already on #components or #categories still scrolls smoothly
+  // Intercept anchor clicks so clicking when already on #components still scrolls smoothly
   const handleAnchorClick = (e) => {
     const link = e.target.closest('a[href^="#"]');
     if (!link) return;
     const href = link.getAttribute('href');
-    if (
-      href === '#components' ||
-      href === '#featured-animations' ||
-      href === '#categories' ||
-      href === '#categories-showcase'
-    ) {
-      const targetSelector = (href === '#components' || href === '#featured-animations')
-        ? '#featured-animations'
-        : '#categories-showcase';
-
+    if (href === '#components' || href === '#featured-animations') {
       if (store.getState().currentView === 'landing') {
         e.preventDefault();
         window.history.pushState(null, '', href);
-        scrollToSection(targetSelector);
+        scrollToSection('#featured-animations');
       }
     }
   };

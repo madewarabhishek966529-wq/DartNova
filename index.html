@@ -18,6 +18,11 @@
   <!-- Favicon -->
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
 
+  <!-- Non-blocking Web Fonts with Preconnect -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700;800&display=swap">
+
   <!-- Design System Stylesheets -->
   <link rel="stylesheet" href="./styles/tokens.css">
   <link rel="stylesheet" href="./styles/base.css">
@@ -67,14 +72,6 @@
 
         <!-- Actions & Personalisations -->
         <div class="header-actions">
-          <!-- Theme Accent Picker -->
-          <div class="accent-picker" title="Accent Theme" role="group" aria-label="Accent theme picker">
-            <button class="accent-dot-btn active" data-theme="lime" title="Neon Lime" aria-label="Select Neon Lime theme"></button>
-            <button class="accent-dot-btn" data-theme="cyan" title="Electric Cyan" aria-label="Select Electric Cyan theme"></button>
-            <button class="accent-dot-btn" data-theme="purple" title="Cyber Purple" aria-label="Select Cyber Purple theme"></button>
-            <button class="accent-dot-btn" data-theme="amber" title="Solar Amber" aria-label="Select Solar Amber theme"></button>
-          </div>
-
           <!-- Subtle Audio Feedback Toggle -->
           <button id="sound-toggle-btn" class="btn-icon" title="Toggle audio clicks" aria-label="Toggle audio feedback">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

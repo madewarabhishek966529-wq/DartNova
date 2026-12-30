@@ -4,7 +4,8 @@
  */
 
 import { highlightDart } from '../utils/highlighter.js';
-import { CATEGORIES } from '../registry/categories.js';
+import { CATEGORIES, COMPONENTS } from '../registry/components.js';
+import { escapeHtml } from '../utils/security.js';
 
 export function renderDocsView(containerEl, store) {
   const exampleCode = `import 'package:flutter/material.dart';
@@ -80,65 +81,68 @@ class _NovaSpringScaleState extends State<NovaSpringScale>
 }`;
 
   containerEl.innerHTML = `
-    <div style="max-width:960px; margin:0 auto; padding:3rem 1.5rem 6rem; width:100%; display:flex; flex-direction:column; gap:2.5rem;">
-      <div style="border-bottom:1px solid var(--border-default); padding-bottom:1.5rem;">
+    <div class="docs-container">
+      <div class="docs-header">
         <span class="badge badge-lime" style="margin-bottom:8px;">Documentation & Architecture</span>
-        <h1 style="font-size:2.5rem; letter-spacing:-0.02em; margin-bottom:8px;">DartNova Developer Guide</h1>
-        <p style="font-size:1.1rem; color:var(--text-secondary);">
+        <h1 class="docs-title">DartNova Developer Guide</h1>
+        <p class="docs-subtitle">
           Everything you need to discover, understand, customize, and implement high-fidelity Flutter motion design.
         </p>
       </div>
 
       <!-- 1. Executive Summary & Core Principle -->
-      <section style="display:flex; flex-direction:column; gap:12px;">
-        <h2 style="font-size:1.5rem; color:var(--text-primary);">1. Executive Summary & Core Principles</h2>
-        <div style="background:var(--surface-main); border:1px solid var(--border-default); border-radius:12px; padding:1.5rem; display:flex; flex-direction:column; gap:12px;">
-          <h3 style="font-size:1.15rem; color:var(--accent-lime);">Discover motion. Preview it instantly. Customize it. Copy the Flutter code.</h3>
+      <section class="docs-section">
+        <h2 class="docs-heading">1. Executive Summary & Core Principles</h2>
+        <div class="docs-card">
+          <h3 style="font-size:1.1rem; color:var(--accent-lime);">Discover motion. Preview it instantly. Customize it. Copy the Flutter code.</h3>
           <p style="color:var(--text-secondary); line-height:1.6; font-size:14px;">
             DartNova is a modern, interactive motion UI library and developer showcase for Flutter.
-            It provides a catalog of <strong>468 planned components</strong> structured across <strong>18 motion categories</strong>.
+            It provides a catalog of <strong>${COMPONENTS.length} components</strong> structured across <strong>${CATEGORIES.length - 1} motion categories</strong>.
             The website is implemented in pure HTML5, CSS3, and vanilla JavaScript for lightweight, instant responsiveness in any modern browser.
             Every component corresponds to a 100% pure Flutter and Dart implementation that developers can drop straight into their projects.
           </p>
-          <div style="display:flex; gap:12px; flex-wrap:wrap; margin-top:4px;">
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
             <span class="badge badge-lime">Zero Pub Dependencies</span>
             <span class="badge badge-cyan">60–120 FPS Native Motion</span>
-            <span class="badge badge-purple">18 Formal Categories</span>
-            <span class="badge badge-amber">100% Free & Open Source</span>
+            <span class="badge badge-purple">${CATEGORIES.length - 1} Formal Categories</span>
+            <span class="badge">100% Free & Open Source</span>
           </div>
         </div>
       </section>
 
-      <!-- 2. The 18 Motion Categories -->
-      <section style="display:flex; flex-direction:column; gap:12px;">
-        <h2 style="font-size:1.5rem; color:var(--text-primary);">2. The 18 Motion Categories</h2>
+      <!-- 2. The Motion Categories -->
+      <section class="docs-section">
+        <h2 class="docs-heading">2. The ${CATEGORIES.length - 1} Motion Categories</h2>
         <p style="color:var(--text-secondary); font-size:14px; line-height:1.6;">
-          DartNova organizes its 468 components into 18 distinct categories with 26 components each.
+          DartNova organizes its ${COMPONENTS.length} components into ${CATEGORIES.length - 1} distinct categories with 26 components each.
           Each category represents a specific UI layer and interaction paradigm:
         </p>
 
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:12px; margin-top:8px;">
-          ${CATEGORIES.filter(c => c.id !== 'all').map(cat => `
-            <div style="background:var(--surface-elevated); border:1px solid var(--border-default); border-radius:10px; padding:1rem;">
+        <div class="docs-grid">
+          ${CATEGORIES.filter(c => c.id !== 'all').map(cat => {
+            const count = COMPONENTS.filter(c => c.category === cat.id).length;
+            return `
+            <div class="docs-grid-card">
               <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px;">
                 <span style="font-size:18px;">${cat.icon}</span>
-                <h4 style="font-size:14px; color:#FFF; font-weight:600;">${cat.name}</h4>
-                <span style="margin-left:auto; font-family:var(--font-mono); font-size:11px; color:var(--accent-primary);">10 widgets</span>
+                <h4 style="font-size:14px; color:#FFF; font-weight:600;">${escapeHtml(cat.name)}</h4>
+                <span style="margin-left:auto; font-family:var(--font-mono); font-size:11px; color:var(--accent-primary); white-space:nowrap;">${count} widgets</span>
               </div>
-              <p style="color:var(--text-muted); font-size:12px; line-height:1.4;">${cat.description}</p>
+              <p style="color:var(--text-muted); font-size:12px; line-height:1.4;">${escapeHtml(cat.description)}</p>
             </div>
-          `).join('')}
+          `;
+          }).join('')}
         </div>
       </section>
 
       <!-- 3. Flutter Animation Primitives & Architecture -->
-      <section style="display:flex; flex-direction:column; gap:12px;">
-        <h2 style="font-size:1.5rem; color:var(--text-primary);">3. Flutter Motion Architecture & Best Practices</h2>
+      <section class="docs-section">
+        <h2 class="docs-heading">3. Flutter Motion Architecture & Best Practices</h2>
         <p style="color:var(--text-secondary); font-size:14px; line-height:1.6;">
           DartNova strictly adheres to official Flutter guidelines. All examples use core Flutter SDK widgets and avoid undocumented external dependencies:
         </p>
 
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:16px; margin-top:8px;">
+        <div class="docs-grid">
           <div style="background:var(--surface-elevated); border:1px solid var(--border-default); border-radius:10px; padding:1.25rem;">
             <div style="color:var(--accent-cyan); font-family:var(--font-mono); font-size:12px; font-weight:bold; margin-bottom:6px;">EXPLICIT CONTROLLERS</div>
             <h4 style="font-size:15px; margin-bottom:6px; color:#FFF;">AnimationController & CurvedAnimation</h4>
