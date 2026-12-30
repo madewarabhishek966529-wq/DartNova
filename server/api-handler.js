@@ -122,13 +122,29 @@ function formatSafeProfile(user) {
   };
 }
 
+function isPublicSupabaseKey(key) {
+  if (typeof key !== 'string') return false;
+  const trimmed = key.trim();
+  if (!trimmed) return false;
+  // Never expose Supabase service-role or secret keys to browser clients
+  if (/^sb_secret_/i.test(trimmed) || /service_role/i.test(trimmed)) return false;
+  return true;
+}
+
 export function createApiHandler(options = {}) {
-  const supabaseUrl = options.supabaseUrl || process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '';
+  const supabaseUrl =
+    options.supabaseUrl ||
+    process.env.VITE_SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    process.env.SUPABASE_URL ||
+    '';
   const supabaseKey =
     options.supabaseKey ||
     process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
     process.env.SUPABASE_PUBLISHABLE_KEY ||
     process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
     process.env.SUPABASE_ANON_KEY ||
     '';
   const requireVerifiedEmail =
@@ -204,6 +220,17 @@ export function createApiHandler(options = {}) {
         status: 'ok',
         protectedComponents: getProtectedCatalogCount(),
         authConfigured: Boolean(authClient)
+      });
+    }
+
+    // 1b. Public Client Auth Config Fallback (for runtime-injected env vars on Node hosts)
+    if (pathname === '/api/auth/config' && method === 'GET') {
+      const safeKey = isPublicSupabaseKey(supabaseKey) ? supabaseKey : '';
+      const configured = Boolean(supabaseUrl && safeKey);
+      return sendJson(res, 200, {
+        configured,
+        supabaseUrl: configured ? supabaseUrl : '',
+        supabaseKey: configured ? safeKey : ''
       });
     }
 

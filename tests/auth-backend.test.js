@@ -101,6 +101,27 @@ describe('Backend Authorization, Auth APIs & Security Integration Tests', () => 
     expect(data.status).toBe('ok');
     expect(data.protectedComponents).toBe(468);
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+
+    const cfgRes = await fetch(`${baseUrl}/api/auth/config`);
+    expect(cfgRes.status).toBe(200);
+    const cfg = await cfgRes.json();
+    expect(typeof cfg.configured).toBe('boolean');
+    expect(cfg.supabaseKey).not.toMatch(/^sb_secret_|service_role/i);
+
+    // Ensure server never exposes sb_secret_* keys even if misconfigured
+    const secretServer = createAppServer({
+      supabaseUrl: 'https://demo.supabase.co',
+      supabaseKey: 'sb_secret_never_expose_me',
+      authClient: createServerAuthMock()
+    });
+    await new Promise((r) => secretServer.listen(0, '127.0.0.1', r));
+    try {
+      const secretCfg = await (await fetch(`http://127.0.0.1:${secretServer.address().port}/api/auth/config`)).json();
+      expect(secretCfg.configured).toBe(false);
+      expect(secretCfg.supabaseKey).toBe('');
+    } finally {
+      await new Promise((r) => secretServer.close(r));
+    }
   });
 
   it('rejects unauthenticated requests to protected code, download, and profile endpoints with HTTP 401', async () => {

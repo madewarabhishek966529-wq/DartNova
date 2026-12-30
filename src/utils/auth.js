@@ -19,23 +19,64 @@ const PENDING_ACTION_KEY = 'dartnova_pending_auth_action';
 const RECENT_STORAGE_PREFIX = 'dartnova_recent_';
 const MAX_RECENT_ITEMS = 12;
 
-const SUPABASE_URL = import.meta.env?.VITE_SUPABASE_URL || '';
+const SUPABASE_URL =
+  import.meta.env.VITE_SUPABASE_URL ||
+  import.meta.env.NEXT_PUBLIC_SUPABASE_URL ||
+  '';
 const SUPABASE_KEY =
-  import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY ||
-  import.meta.env?.VITE_SUPABASE_ANON_KEY ||
+  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+  import.meta.env.VITE_SUPABASE_ANON_KEY ||
+  import.meta.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+  import.meta.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
   '';
 
-export const supabase =
-  SUPABASE_URL && SUPABASE_KEY
-    ? createClient(SUPABASE_URL, SUPABASE_KEY, {
-        auth: {
-          flowType: 'pkce',
-          detectSessionInUrl: true,
-          persistSession: true,
-          autoRefreshToken: true
+const NOT_CONFIGURED_MSG =
+  'Supabase authentication is not configured. Ensure VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY are set in .env.local (then restart npm run dev) or in your hosting environment variables.';
+
+function buildSupabaseClient(url, key) {
+  if (!url || !key) return null;
+  return createClient(url, key, {
+    auth: {
+      flowType: 'pkce',
+      detectSessionInUrl: true,
+      persistSession: true,
+      autoRefreshToken: true
+    }
+  });
+}
+
+export let supabase = buildSupabaseClient(SUPABASE_URL, SUPABASE_KEY);
+let runtimeConfigPromise = null;
+
+/**
+ * Resolve Supabase client: prefers explicit injection (tests), build-time Vite env,
+ * and falls back to same-origin /api/auth/config for runtime-configured Node servers.
+ */
+export async function resolveSupabaseClient(explicitClient, fetchImpl = fetch) {
+  if (explicitClient !== undefined) return explicitClient;
+  if (supabase) return supabase;
+  if (typeof fetchImpl !== 'function') return null;
+
+  if (!runtimeConfigPromise) {
+    runtimeConfigPromise = (async () => {
+      try {
+        const res = await fetchImpl('/api/auth/config', { headers: { Accept: 'application/json' } });
+        if (!res.ok) return null;
+        const cfg = await res.json().catch(() => null);
+        if (cfg?.configured && cfg.supabaseUrl && cfg.supabaseKey) {
+          supabase = buildSupabaseClient(cfg.supabaseUrl, cfg.supabaseKey);
+          return supabase;
         }
-      })
-    : null;
+        return null;
+      } catch (_) {
+        return null;
+      } finally {
+        runtimeConfigPromise = null;
+      }
+    })();
+  }
+  return runtimeConfigPromise;
+}
 
 // In-memory cache of server-unlocked Flutter code (wiped immediately on logout)
 const protectedCodeCache = new Map();
@@ -181,16 +222,17 @@ export function closeAuthModal(store) {
 // AUTHENTICATION METHODS (GOOGLE PKCE + SERVER-VALIDATED EMAIL/PASSWORD)
 // ============================================================================
 
-export async function signInWithOAuth(provider = 'google', client = supabase) {
+export async function signInWithOAuth(provider = 'google', client, { fetchImpl = fetch } = {}) {
   if (!ALLOWED_OAUTH_PROVIDERS.includes(provider)) {
     return { ok: false, error: 'Unsupported OAuth provider.' };
   }
-  if (!client) {
-    return { ok: false, error: 'Supabase authentication is not configured.' };
+  const activeClient = await resolveSupabaseClient(client, fetchImpl);
+  if (!activeClient) {
+    return { ok: false, error: NOT_CONFIGURED_MSG };
   }
   try {
     const redirectTo = `${window.location.origin}${window.location.pathname}`;
-    const { error } = await client.auth.signInWithOAuth({
+    const { error } = await activeClient.auth.signInWithOAuth({
       provider,
       options: {
         redirectTo,
@@ -204,13 +246,14 @@ export async function signInWithOAuth(provider = 'google', client = supabase) {
   }
 }
 
-export async function signInWithEmail({ email, password }, { client = supabase, fetchImpl = fetch } = {}) {
+export async function signInWithEmail({ email, password }, { client, fetchImpl = fetch } = {}) {
   const check = validateLoginInput({ email, password });
   if (!check.valid) {
     return { ok: false, error: 'Please fix the highlighted fields.', fieldErrors: check.errors };
   }
-  if (!client) {
-    return { ok: false, error: 'Supabase authentication is not configured.' };
+  const activeClient = await resolveSupabaseClient(client, fetchImpl);
+  if (!activeClient) {
+    return { ok: false, error: NOT_CONFIGURED_MSG };
   }
 
   try {
@@ -231,7 +274,7 @@ export async function signInWithEmail({ email, password }, { client = supabase, 
     }
 
     if (data.session?.access_token && data.session?.refresh_token) {
-      await client.auth.setSession({
+      await activeClient.auth.setSession({
         access_token: data.session.access_token,
         refresh_token: data.session.refresh_token
       });
@@ -243,13 +286,14 @@ export async function signInWithEmail({ email, password }, { client = supabase, 
   }
 }
 
-export async function registerWithEmail(payload, { client = supabase, fetchImpl = fetch } = {}) {
+export async function registerWithEmail(payload, { client, fetchImpl = fetch } = {}) {
   const check = validateRegistrationInput(payload);
   if (!check.valid) {
     return { ok: false, error: 'Please fix the highlighted registration fields.', fieldErrors: check.errors };
   }
-  if (!client) {
-    return { ok: false, error: 'Supabase authentication is not configured.' };
+  const activeClient = await resolveSupabaseClient(client, fetchImpl);
+  if (!activeClient) {
+    return { ok: false, error: NOT_CONFIGURED_MSG };
   }
 
   try {
@@ -277,7 +321,7 @@ export async function registerWithEmail(payload, { client = supabase, fetchImpl 
     }
 
     if (data.session?.access_token && data.session?.refresh_token) {
-      await client.auth.setSession({
+      await activeClient.auth.setSession({
         access_token: data.session.access_token,
         refresh_token: data.session.refresh_token
       });
@@ -323,16 +367,17 @@ export async function requestPasswordReset(email, { fetchImpl = fetch } = {}) {
   }
 }
 
-export async function completePasswordReset({ password, confirmPassword }, client = supabase) {
+export async function completePasswordReset({ password, confirmPassword }, client, { fetchImpl = fetch } = {}) {
   const check = validateResetPasswordInput({ password, confirmPassword });
   if (!check.valid) {
     return { ok: false, error: 'Please fix the highlighted password fields.', fieldErrors: check.errors };
   }
-  if (!client) {
-    return { ok: false, error: 'Supabase authentication is not configured.' };
+  const activeClient = await resolveSupabaseClient(client, fetchImpl);
+  if (!activeClient) {
+    return { ok: false, error: NOT_CONFIGURED_MSG };
   }
   try {
-    const { error } = await client.auth.updateUser({ password });
+    const { error } = await activeClient.auth.updateUser({ password });
     if (error) return { ok: false, error: error.message || 'Unable to update password.' };
     return { ok: true, message: 'Your password has been updated successfully.' };
   } catch (err) {
@@ -340,12 +385,13 @@ export async function completePasswordReset({ password, confirmPassword }, clien
   }
 }
 
-export async function signOut(store = null, client = supabase) {
+export async function signOut(store = null, client) {
   clearProtectedCodeCache();
   clearPendingAuthAction();
+  const activeClient = client !== undefined ? client : supabase;
   try {
-    if (client) {
-      const { error } = await client.auth.signOut();
+    if (activeClient) {
+      const { error } = await activeClient.auth.signOut();
       if (error) return { ok: false, error: error.message || 'Sign-out failed.' };
     }
     if (store) {
@@ -412,8 +458,8 @@ async function fetchWithSessionRenewal(url, bodyObj, { client = supabase, fetchI
 }
 
 export async function fetchProtectedComponentCode(componentId, props = {}, deps = {}) {
-  const client = deps.client !== undefined ? deps.client : supabase;
   const fetchImpl = deps.fetchImpl || fetch;
+  const client = await resolveSupabaseClient(deps.client, fetchImpl);
 
   const sessionInfo = await getActiveSessionToken(client);
   if (!sessionInfo?.token) {
@@ -453,8 +499,8 @@ export async function fetchProtectedComponentCode(componentId, props = {}, deps 
 }
 
 export async function downloadProtectedComponentCode(componentId, props = {}, deps = {}) {
-  const client = deps.client !== undefined ? deps.client : supabase;
   const fetchImpl = deps.fetchImpl || fetch;
+  const client = await resolveSupabaseClient(deps.client, fetchImpl);
 
   try {
     const attempt = await fetchWithSessionRenewal(
@@ -562,97 +608,114 @@ export async function syncRecentComponentsWithSupabase(user, client = supabase) 
 // AUTH INITIALIZATION & POST-LOGIN REDIRECT HANDLER
 // ============================================================================
 
-export function initAuth(store, { client = supabase, onAuthenticated = null } = {}) {
-  if (!client) {
-    store.setState({ user: null, authLoading: false, authError: null });
-    return () => {};
-  }
+export function initAuth(store, { client, onAuthenticated = null, fetchImpl = fetch } = {}) {
+  let cancelled = false;
+  let unsubscribe = null;
 
-  store.setState({ authLoading: true });
-
-  // Surface OAuth callback error params cleanly
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const errDesc = params.get('error_description') || params.get('error');
-    if (errDesc) {
-      store.setState({
-        authError: errDesc,
-        authModalOpen: true,
-        authModalMode: 'login'
-      });
-      cleanOAuthCallbackUrl(window);
-    }
-  } catch (_) {}
-
-  const handleUserSession = async (user, event = '') => {
-    const prevUserId = store.getState().user?.id || null;
-    const nextUserId = user?.id || null;
-
-    if (prevUserId && prevUserId !== nextUserId) {
-      clearProtectedCodeCache();
-    }
-
-    if (event === 'PASSWORD_RECOVERY') {
-      store.setState({
-        user,
-        authLoading: false,
-        authModalOpen: true,
-        authModalMode: 'reset-password',
-        authModalNotice: 'Choose a strong new password for your DartNova account.',
-        authError: null
-      });
+  const startWithClient = (activeClient) => {
+    if (cancelled) return;
+    if (!activeClient) {
+      store.setState({ user: null, authLoading: false, authError: null });
       return;
     }
 
-    const updates = {
-      user,
-      authLoading: false,
-      authError: null
-    };
+    store.setState({ authLoading: true });
 
-    if (user && !prevUserId) {
-      updates.authModalOpen = false;
-      updates.authModalNotice = '';
-    }
-
-    store.setState(updates);
-    cleanOAuthCallbackUrl(window);
-
-    if (user) {
-      await Promise.all([
-        syncFavoritesWithSupabase(user, client),
-        syncRecentComponentsWithSupabase(user, client)
-      ]);
-      const recents = getRecentComponents(user.id);
-      store.setState({ recentComponents: recents });
-
-      if (typeof onAuthenticated === 'function') {
-        onAuthenticated(user);
+    // Surface OAuth callback error params cleanly
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const errDesc = params.get('error_description') || params.get('error');
+      if (errDesc) {
+        store.setState({
+          authError: errDesc,
+          authModalOpen: true,
+          authModalMode: 'login'
+        });
+        cleanOAuthCallbackUrl(window);
       }
-    } else {
-      store.setState({ recentComponents: [] });
-    }
-  };
+    } catch (_) {}
 
-  client.auth
-    .getSession()
-    .then(({ data, error }) => {
-      const user = data?.session?.user ?? null;
-      if (error) {
-        store.setState({ user: null, authLoading: false, authError: error.message });
+    const handleUserSession = async (user, event = '') => {
+      const prevUserId = store.getState().user?.id || null;
+      const nextUserId = user?.id || null;
+
+      if (prevUserId && prevUserId !== nextUserId) {
+        clearProtectedCodeCache();
+      }
+
+      if (event === 'PASSWORD_RECOVERY') {
+        store.setState({
+          user,
+          authLoading: false,
+          authModalOpen: true,
+          authModalMode: 'reset-password',
+          authModalNotice: 'Choose a strong new password for your DartNova account.',
+          authError: null
+        });
         return;
       }
-      handleUserSession(user, 'INITIAL_SESSION');
-    })
-    .catch(() => {
-      store.setState({ user: null, authLoading: false });
-    });
 
-  const { data: listener } = client.auth.onAuthStateChange((event, session) => {
-    handleUserSession(session?.user ?? null, event);
-  });
+      const updates = {
+        user,
+        authLoading: false,
+        authError: null
+      };
+
+      if (user && !prevUserId) {
+        updates.authModalOpen = false;
+        updates.authModalNotice = '';
+      }
+
+      store.setState(updates);
+      cleanOAuthCallbackUrl(window);
+
+      if (user) {
+        await Promise.all([
+          syncFavoritesWithSupabase(user, activeClient),
+          syncRecentComponentsWithSupabase(user, activeClient)
+        ]);
+        const recents = getRecentComponents(user.id);
+        store.setState({ recentComponents: recents });
+
+        if (typeof onAuthenticated === 'function') {
+          onAuthenticated(user);
+        }
+      } else {
+        store.setState({ recentComponents: [] });
+      }
+    };
+
+    activeClient.auth
+      .getSession()
+      .then(({ data, error }) => {
+        const user = data?.session?.user ?? null;
+        if (error) {
+          store.setState({ user: null, authLoading: false, authError: error.message });
+          return;
+        }
+        handleUserSession(user, 'INITIAL_SESSION');
+      })
+      .catch(() => {
+        store.setState({ user: null, authLoading: false });
+      });
+
+    const { data: listener } = activeClient.auth.onAuthStateChange((event, session) => {
+      handleUserSession(session?.user ?? null, event);
+    });
+    unsubscribe = () => listener?.subscription?.unsubscribe?.();
+  };
+
+  if (client !== undefined) {
+    startWithClient(client);
+  } else if (supabase) {
+    startWithClient(supabase);
+  } else {
+    store.setState({ authLoading: true });
+    resolveSupabaseClient(undefined, fetchImpl).then(startWithClient);
+  }
 
   return () => {
-    listener?.subscription?.unsubscribe?.();
+    cancelled = true;
+    unsubscribe?.();
   };
 }
