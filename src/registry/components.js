@@ -2999,28 +2999,36 @@ class _NovaShimmerState extends State<NovaShimmer> with SingleTickerProviderStat
       wrap.appendChild(actionsContainer);
       wrap.appendChild(mainBtn);
 
-      let openState = props.isOpen;
-      const toggle = () => {
-        openState = !openState;
+      let openState = Boolean(props.isOpen);
+      const applyOpenState = (nextOpen) => {
+        openState = nextOpen;
         mainBtn.style.transform = openState ? 'rotate(45deg)' : 'rotate(0deg)';
         const items = actionsContainer.children;
         for (let j = 0; j < items.length; j++) {
           items[j].style.transform = openState ? 'scale(1) translateY(0)' : 'scale(0) translateY(40px)';
           items[j].style.opacity = openState ? '1' : '0';
+          items[j].style.pointerEvents = openState ? 'auto' : 'none';
           items[j].style.transitionDelay = openState ? `${j * 60}ms` : '0ms';
         }
       };
 
+      const toggle = () => applyOpenState(!openState);
       mainBtn.addEventListener('click', toggle);
+
+      // Start closed -> pop open smoothly if not explicitly toggled off on Replay
+      let replayTimer = null;
+      applyOpenState(openState);
 
       container.innerHTML = '';
       container.appendChild(wrap);
 
       return {
         restart: () => {
-          if (openState) toggle();
+          clearTimeout(replayTimer);
+          applyOpenState(false);
+          replayTimer = setTimeout(() => applyOpenState(true), 120);
         },
-        destroy: () => {}
+        destroy: () => clearTimeout(replayTimer)
       };
     },
     flutterSnippet: `SpringSpeedDialFAB(
@@ -3198,40 +3206,49 @@ class _SpringSpeedDialFABState extends State<SpringSpeedDialFAB> with SingleTick
       const tabs = ['Motion', 'Physics', 'Shader', 'Gesture'];
       const wrap = document.createElement('div');
       wrap.className = 'dn-fluid-tab-wrap';
-      wrap.style.cssText = 'display:inline-flex; background:#141414; padding:4px; border-radius:30px; border:1px solid #262626; position:relative;';
+      wrap.style.cssText = 'display:inline-flex; background:#141414; padding:4px; border-radius:30px; border:1px solid #262626; position:relative; align-items:center;';
+
+      const pill = document.createElement('div');
+      pill.className = 'dn-fluid-tab-pill';
+      pill.style.cssText = 'position:absolute; top:4px; left:4px; height:calc(100% - 8px); border-radius:24px; background:var(--accent-primary); box-shadow:0 0 16px var(--accent-primary-glow); transition:transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), width 0.35s cubic-bezier(0.34, 1.56, 0.64, 1); pointer-events:none; z-index:1;';
+      wrap.appendChild(pill);
+
+      const initialIdx = Math.max(0, Math.min(tabs.length - 1, Number(props.initialTab) || 0));
+      let activeIdx = initialIdx;
+      const buttons = [];
+
+      const updateActive = (idx) => {
+        activeIdx = idx;
+        buttons.forEach((b, i) => {
+          b.style.color = i === idx ? '#080808' : '#A0A0A0';
+        });
+        const target = buttons[idx];
+        if (target) {
+          const width = target.offsetWidth || 78;
+          const offset = target.offsetLeft ? target.offsetLeft - 4 : idx * 78;
+          pill.style.width = `${width}px`;
+          pill.style.transform = `translateX(${offset}px)`;
+        }
+      };
 
       tabs.forEach((tab, idx) => {
         const btn = document.createElement('button');
+        btn.type = 'button';
         btn.textContent = tab;
-        btn.style.cssText = `
-          padding:10px 18px; border-radius:24px; font-size:13px; font-weight:600; cursor:pointer;
-          transition:all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-          color:${idx === props.initialTab ? '#080808' : '#A0A0A0'};
-          background:${idx === props.initialTab ? 'var(--accent-primary)' : 'transparent'};
-          box-shadow:${idx === props.initialTab ? '0 0 16px var(--accent-primary-glow)' : 'none'};
-        `;
-        btn.addEventListener('click', () => {
-          wrap.querySelectorAll('button').forEach((b, i) => {
-            b.style.color = i === idx ? '#080808' : '#A0A0A0';
-            b.style.background = i === idx ? 'var(--accent-primary)' : 'transparent';
-            b.style.boxShadow = i === idx ? '0 0 16px var(--accent-primary-glow)' : 'none';
-          });
-        });
+        btn.style.cssText = 'position:relative; z-index:2; min-width:74px; padding:10px 16px; border-radius:24px; font-size:13px; font-weight:700; cursor:pointer; background:transparent; border:none; transition:color 0.22s ease;';
+        btn.addEventListener('click', () => updateActive(idx));
+        buttons.push(btn);
         wrap.appendChild(btn);
       });
 
       container.innerHTML = '';
       container.appendChild(wrap);
+      updateActive(initialIdx);
+      const rafId = requestAnimationFrame(() => updateActive(initialIdx));
 
       return {
-        restart: () => {
-          wrap.querySelectorAll('button').forEach((b, i) => {
-            b.style.color = i === 0 ? '#080808' : '#A0A0A0';
-            b.style.background = i === 0 ? 'var(--accent-primary)' : 'transparent';
-            b.style.boxShadow = i === 0 ? '0 0 16px var(--accent-primary-glow)' : 'none';
-          });
-        },
-        destroy: () => {}
+        restart: () => updateActive((activeIdx + 1) % tabs.length),
+        destroy: () => cancelAnimationFrame(rafId)
       };
     },
     flutterSnippet: `FluidTabBar(
