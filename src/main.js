@@ -9,7 +9,10 @@ import { setupAccessibility } from './utils/accessibility.js';
 import { setupCommandPalette } from './utils/command-palette.js';
 import { setupMouseGlow } from './utils/mouse-glow.js';
 import { sound } from './utils/audio.js';
-import { initAuth, setupAuthUI } from './utils/auth.js';
+import { initAuth, getPendingAuthAction, clearPendingAuthAction } from './utils/auth.js';
+import { setupAuthModal, setupNavbarAuthUI } from './views/auth-modal.js';
+import { setupProfileView } from './views/profile.js';
+import { getComponentById } from './registry/components.js';
 import { setupNavigation } from './playground/navigation.js';
 import { setupPreview } from './playground/preview.js';
 import { setupCodePanel } from './playground/code-panel.js';
@@ -21,6 +24,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const landingContainer = document.querySelector('#view-landing');
   const playgroundContainer = document.querySelector('#view-playground');
   const docsContainer = document.querySelector('#view-docs');
+  const profileContainer = document.querySelector('#view-profile');
   const mobileDrawer = document.querySelector('.mobile-nav-drawer');
   const mobileToggle = document.querySelector('#mobile-menu-toggle');
 
@@ -33,8 +37,13 @@ document.addEventListener('DOMContentLoaded', () => {
     renderDocsView(docsContainer, store);
   }
 
+  if (profileContainer) {
+    setupProfileView(profileContainer, store);
+  }
+
   // 2. Initialize Playground Modules
   let previewControls = null;
+  let codePanelControls = null;
   if (playgroundContainer) {
     const sidebarEl = playgroundContainer.querySelector('.playground-sidebar');
     const workspaceEl = playgroundContainer.querySelector('.playground-workspace');
@@ -47,18 +56,52 @@ document.addEventListener('DOMContentLoaded', () => {
     if (resizerEl) {
       setupResizer(resizerEl, playgroundViewEl, store);
     }
-    setupCodePanel(codePanelEl, store);
+    codePanelControls = setupCodePanel(codePanelEl, store);
   }
 
-  // 3. Initialize Modern UI Utilities & Supabase OAuth
+  // 3. Initialize Modern UI Utilities, Auth Modal & Post-Login Redirect Flow
   setupMouseGlow();
   setupCommandPalette(store);
-  setupAuthUI(
+  setupAuthModal(store);
+  setupNavbarAuthUI(
     document.querySelector('#auth-controls'),
     document.querySelector('#mobile-auth-controls'),
     store
   );
-  initAuth(store);
+
+  const handlePostLoginRedirect = () => {
+    const pending = getPendingAuthAction();
+    if (!pending) return;
+    clearPendingAuthAction();
+
+    if (pending.action === 'profile') {
+      store.setState({ currentView: 'profile' });
+      window.location.hash = 'profile';
+      return;
+    }
+
+    if (pending.componentId) {
+      const comp = getComponentById(pending.componentId);
+      store.setState({
+        currentView: 'playground',
+        playgroundMode: 'inspector',
+        selectedComponentId: comp.id,
+        componentProps: { ...comp.defaultProps },
+        favoritesOnly: false,
+        codeViewerOpen: true,
+        codeTab: pending.codeTab || 'usage',
+        mobileTab: 'code'
+      });
+      window.location.hash = `playground/${comp.id}`;
+
+      setTimeout(() => {
+        document.querySelector('.playground-code-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        codePanelControls?.executePendingAction?.(pending);
+      }, 140);
+    }
+  };
+
+  initAuth(store, { onAuthenticated: handlePostLoginRedirect });
 
   // 4. Audio Toggle in Header
   const soundBtn = document.querySelector('#sound-toggle-btn');
@@ -106,6 +149,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (docsContainer) {
       docsContainer.classList.toggle('view-hidden', currentView !== 'docs');
+    }
+    if (profileContainer) {
+      profileContainer.classList.toggle('view-hidden', currentView !== 'profile');
     }
 
     const state = store.getState();

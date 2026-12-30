@@ -55,7 +55,7 @@ class Store {
 import { getFavorites, subscribeFavorites } from './utils/favorites.js';
 
 export const store = new Store({
-  currentView: 'landing', // 'landing' | 'playground' | 'docs'
+  currentView: 'landing', // 'landing' | 'playground' | 'docs' | 'profile'
   selectedComponentId: 'pop-button',
   searchQuery: '',
   selectedCategory: 'all',
@@ -67,7 +67,7 @@ export const store = new Store({
   codeViewerOpen: false, // false by default so code does not crowd preview
   codeViewerLayout: 'split', // 'split' (shows code on down side) | 'full'
   previewMode: 'desktop', // 'desktop' | 'tablet' | 'mobile'
-  canvasBg: 'default', // 'default' | 'light' | 'black' | 'grid'
+  canvasBg: 'default', // 'default' | 'light'
   playgroundMode: 'inspector', // 'inspector' | 'gallery'
   isPlaying: true,
   animationSpeed: 1,
@@ -76,7 +76,12 @@ export const store = new Store({
   componentProps: {},
   user: null,
   authLoading: false,
-  authError: null
+  authError: null,
+  authSuccess: null,
+  authModalOpen: false,
+  authModalMode: 'login', // 'login' | 'register' | 'forgot-password' | 'reset-password'
+  authModalNotice: '',
+  recentComponents: []
 });
 
 // Sync store when favorites change in localStorage

@@ -83,12 +83,9 @@ export function createRoadmapComponent({
   tags = [],
   difficulty = 'intermediate',
   icon = '⚡',
-  widgetName,
   badge = 'Live Demo',
   notes = 'Designed using core Flutter AnimationController and CustomPainter.'
 }) {
-  const wName = widgetName || name.replace(/[^a-zA-Z0-9]/g, '');
-
   return {
     id,
     name,
@@ -117,103 +114,6 @@ export function createRoadmapComponent({
         destroy: visualizer.destroy
       };
     },
-    flutterSnippet: `${wName}(
-  duration: const Duration(milliseconds: 350),
-  accentColor: const Color(0xFFC5FF35),
-  onAction: () {
-    debugPrint('${name} triggered');
-  },
-)`,
-    flutterFullCode: `import 'package:flutter/material.dart';
-
-/// DartNova: ${name}
-/// Category: ${category}
-/// ${description}
-class ${wName} extends StatefulWidget {
-  final Duration duration;
-  final Color accentColor;
-  final VoidCallback? onAction;
-
-  const ${wName}({
-    super.key,
-    this.duration = const Duration(milliseconds: 350),
-    this.accentColor = const Color(0xFFC5FF35),
-    this.onAction,
-  });
-
-  @override
-  State<${wName}> createState() => _${wName}State();
-}
-
-class _${wName}State extends State<${wName}> with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _animation;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: widget.duration,
-    );
-    _animation = CurvedAnimation(
-      parent: _controller,
-      curve: Curves.easeOutCubic,
-    );
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _trigger() {
-    if (_controller.isCompleted) {
-      _controller.reverse();
-    } else {
-      _controller.forward();
-    }
-    widget.onAction?.call();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: _trigger,
-      child: AnimatedBuilder(
-        animation: _animation,
-        builder: (context, child) {
-          return Container(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-            decoration: BoxDecoration(
-              color: const Color(0xFF111318),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: widget.accentColor.withValues(alpha: 0.3 + 0.7 * _animation.value),
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: widget.accentColor.withValues(alpha: 0.25 * _animation.value),
-                  blurRadius: 16 * _animation.value,
-                ),
-              ],
-            ),
-            child: Text(
-              '${name}',
-              style: const TextStyle(
-                color: Color(0xFFF5F7FA),
-                fontWeight: FontWeight.w600,
-                fontSize: 14,
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-`,
     params: [
       { name: 'duration', type: 'Duration', defaultVal: 'const Duration(milliseconds: 350)', description: 'Animation transition duration' },
       { name: 'accentColor', type: 'Color', defaultVal: 'const Color(0xFFC5FF35)', description: 'Primary interactive accent color' }

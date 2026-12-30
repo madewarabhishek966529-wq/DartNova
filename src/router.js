@@ -4,6 +4,7 @@
  */
 
 import { getComponentById } from './registry/components.js';
+import { openAuthModal, requireAuthOrPrompt, recordRecentComponent } from './utils/auth.js';
 
 export function setupRouter(store) {
   const scrollToSection = (selector) => {
@@ -28,12 +29,17 @@ export function setupRouter(store) {
     if (mainRoute === 'playground') {
       const compId = subRoute || store.getState().selectedComponentId || 'pop-button';
       const comp = getComponentById(compId);
-      store.setState({
+      const user = store.getState().user;
+      const updates = {
         currentView: 'playground',
         selectedComponentId: comp.id,
         componentProps: { ...comp.defaultProps },
         favoritesOnly: false
-      });
+      };
+      if (user) {
+        updates.recentComponents = recordRecentComponent(comp.id, user);
+      }
+      store.setState(updates);
     } else if (mainRoute === 'favorites') {
       store.setState({
         currentView: 'playground',
@@ -43,6 +49,16 @@ export function setupRouter(store) {
       });
     } else if (mainRoute === 'docs') {
       store.setState({ currentView: 'docs' });
+    } else if (mainRoute === 'profile') {
+      if (!store.getState().user && !store.getState().authLoading) {
+        requireAuthOrPrompt(store, {
+          action: 'profile',
+          message: 'Sign in to view your DartNova profile dashboard.'
+        });
+      }
+      store.setState({ currentView: 'profile' });
+    } else if (mainRoute === 'login' || mainRoute === 'register' || mainRoute === 'forgot-password' || mainRoute === 'reset-password') {
+      openAuthModal(store, mainRoute);
     } else if (mainRoute === 'components' || mainRoute === 'featured-animations') {
       if (store.getState().currentView === 'landing') {
         scrollToSection('#featured-animations');

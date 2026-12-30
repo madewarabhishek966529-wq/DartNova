@@ -2,6 +2,7 @@ import { getComponentById, COMPONENTS, CATEGORIES } from '../registry/components
 import { sound } from '../utils/audio.js';
 import { isFavorite, toggleFavorite } from '../utils/favorites.js';
 import { escapeHtml } from '../utils/security.js';
+import { requireAuthOrPrompt } from '../utils/auth.js';
 import { setupControls } from './controls.js';
 
 export function setupPreview(workspaceEl, store) {
@@ -166,7 +167,7 @@ export function setupPreview(workspaceEl, store) {
                   <div class="gallery-card-footer">
                     <span class="gallery-card-category">${escapeHtml(comp.category)}</span>
                     <button class="btn btn-primary btn-sm gallery-inspect-btn" data-id="${escapeHtml(comp.id)}">
-                      <span>Inspect &amp; Code</span>
+                      <span>Get Code</span>
                       <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <polyline points="9 18 15 12 9 6"></polyline>
                       </svg>
@@ -224,6 +225,14 @@ export function setupPreview(workspaceEl, store) {
         const comp = compMap.get(id) || getComponentById(id);
         if (!comp) return;
         sound.playClick();
+        if (openCode && !requireAuthOrPrompt(store, {
+          componentId: comp.id,
+          action: 'view-code',
+          codeTab: 'usage',
+          message: 'Sign in to unlock the code and start building.'
+        })) {
+          return;
+        }
         store.setState({
           selectedComponentId: comp.id,
           componentProps: { ...comp.defaultProps },
@@ -368,13 +377,13 @@ export function setupPreview(workspaceEl, store) {
               <span>Reset</span>
             </button>
 
-            <!-- View Code Button -->
-            <button id="toolbar-view-code-btn" class="btn btn-primary toolbar-action-btn" title="Scroll down to Flutter Code" aria-label="View Code">
+            <!-- Get Code Button (Protected Action) -->
+            <button id="toolbar-view-code-btn" class="btn btn-primary toolbar-action-btn" title="Unlock and view Flutter source code" aria-label="Get Code">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polyline points="16 18 22 12 16 6"></polyline>
                 <polyline points="8 6 2 12 8 18"></polyline>
               </svg>
-              <span>View Code</span>
+              <span>Get Code</span>
             </button>
           </div>
         </div>
@@ -451,28 +460,32 @@ export function setupPreview(workspaceEl, store) {
       }
     };
 
+    const handleGetCodeAction = () => {
+      sound.playClick();
+      if (!requireAuthOrPrompt(store, {
+        componentId: comp.id,
+        action: 'view-code',
+        codeTab: store.getState().codeTab === 'params' ? 'usage' : store.getState().codeTab,
+        message: 'Sign in to unlock the code and start building.'
+      })) {
+        return;
+      }
+      store.setState({ codeViewerOpen: true, mobileTab: 'code' });
+      scrollToCode();
+    };
+
     const viewCodeBtn = workspaceEl.querySelector('#toolbar-view-code-btn');
     if (viewCodeBtn) {
-      viewCodeBtn.addEventListener('click', () => {
-        sound.playClick();
-        store.setState({ codeViewerOpen: true, mobileTab: 'code' });
-        scrollToCode();
-      });
+      viewCodeBtn.addEventListener('click', handleGetCodeAction);
     }
 
     const scrollHint = workspaceEl.querySelector('#workspace-scroll-hint');
     if (scrollHint) {
-      scrollHint.addEventListener('click', () => {
-        sound.playClick();
-        store.setState({ codeViewerOpen: true, mobileTab: 'code' });
-        scrollToCode();
-      });
+      scrollHint.addEventListener('click', handleGetCodeAction);
       scrollHint.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          sound.playClick();
-          store.setState({ codeViewerOpen: true, mobileTab: 'code' });
-          scrollToCode();
+          handleGetCodeAction();
         }
       });
     }

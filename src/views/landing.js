@@ -8,6 +8,7 @@ import { COMPONENTS } from '../registry/components.js';
 import { sound } from '../utils/audio.js';
 import { toggleFavorite, getFavorites, subscribeFavorites } from '../utils/favorites.js';
 import { escapeHtml } from '../utils/security.js';
+import { requireAuthOrPrompt } from '../utils/auth.js';
 
 // Curated 6 standout featured components for the home screen
 const FEATURED_COMPONENT_IDS = [
@@ -287,10 +288,10 @@ export function renderLandingView(containerEl, store) {
                 <polyline points="16 18 22 12 16 6"></polyline>
                 <polyline points="8 6 2 12 8 18"></polyline>
               </svg>
-              <span>View Code</span>
+              <span>Get Code</span>
             </button>
             <a href="#playground/${escapeHtml(comp.id)}" class="btn btn-secondary btn-sm featured-playground-link" data-id="${escapeHtml(comp.id)}">
-              <span>Open in Playground</span>
+              <span>Preview Live</span>
             </a>
           </div>
         </div>
@@ -310,20 +311,32 @@ export function renderLandingView(containerEl, store) {
       }
     });
 
-    // Wire "View Code" button on featured cards
+    // Wire "Get Code" button on featured cards (Protected action -> preserves component ID)
     gridEl.querySelectorAll('.featured-view-code-btn').forEach(btn => {
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         sound.playClick();
         const id = btn.getAttribute('data-id');
+        if (!requireAuthOrPrompt(store, {
+          componentId: id,
+          action: 'view-code',
+          codeTab: 'usage',
+          message: 'Sign in to unlock the code and start building.'
+        })) {
+          return;
+        }
         store.setState({
           selectedComponentId: id,
           codeViewerOpen: true,
           codeViewerLayout: 'split',
           currentView: 'playground',
+          playgroundMode: 'inspector',
           mobileTab: 'code'
         });
         window.location.hash = `playground/${id}`;
+        setTimeout(() => {
+          document.querySelector('.playground-code-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 120);
       });
     });
 

@@ -380,6 +380,12 @@
   border: 1px solid var(--border-default);
 }
 
+@media (max-width: 1120px) {
+  .site-header.landing-mode .auth-getstarted-btn {
+    display: none;
+  }
+}
+
 @media (max-width: 900px) {
   .auth-controls {
     display: none;

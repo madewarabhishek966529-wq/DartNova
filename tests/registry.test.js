@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { COMPONENTS, CATEGORIES, getComponentById, getComponentsByCategory } from '../src/registry/components.js';
+import { getProtectedComponentCode, getProtectedCatalogCount } from '../server/code-catalog.js';
 
 describe('DartNova Component Registry', () => {
   it('should register all 468 components (18 formal categories x 26 components)', () => {
@@ -10,16 +11,28 @@ describe('DartNova Component Registry', () => {
     expect(CATEGORIES).toHaveLength(19);
   });
 
-  it('every component should have id, name, category, description, and valid render function', () => {
+  it('every public component has required metadata/render and NEVER exposes protected Flutter source code', () => {
+    expect(getProtectedCatalogCount()).toBe(468);
     for (const comp of COMPONENTS) {
       expect(comp.id).toBeTruthy();
       expect(comp.name).toBeTruthy();
       expect(comp.category).toBeTruthy();
       expect(comp.description).toBeTruthy();
       expect(typeof comp.render).toBe('function');
-      expect(comp.flutterSnippet).toContain('(');
-      expect(comp.flutterFullCode).toContain('import \'package:flutter/material.dart\';');
       expect(Array.isArray(comp.controls)).toBe(true);
+      // Security: protected Flutter source must not exist on public frontend registry objects
+      expect(comp.flutterSnippet, `${comp.id} must not expose flutterSnippet in frontend`).toBeUndefined();
+      expect(comp.flutterFullCode, `${comp.id} must not expose flutterFullCode in frontend`).toBeUndefined();
+
+      // Server-only protected catalog must provide valid, compilable Flutter code for every component
+      const protectedCode = getProtectedComponentCode(comp.id, comp.defaultProps);
+      expect(protectedCode, `${comp.id} must exist in server protected catalog`).toBeTruthy();
+      expect(protectedCode.usageSnippet).toContain('(');
+      expect(protectedCode.standaloneApp).toContain("import 'package:flutter/material.dart';");
+      // Ensure valid Dart class identifiers (never starting with a digit) and no mid-file imports
+      expect(protectedCode.standaloneApp).not.toMatch(/\bclass\s+[0-9]/);
+      const afterMain = protectedCode.standaloneApp.slice(protectedCode.standaloneApp.indexOf('void main()'));
+      expect(afterMain).not.toMatch(/^import\s+['"]/m);
     }
   });
 

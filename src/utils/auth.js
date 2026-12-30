@@ -1,14 +1,23 @@
 /**
- * DartNova Supabase OAuth (PKCE) & Auth UI Module
- * Client-side PKCE flow safe for static Vite hosting & hash routing
+ * DartNova Authentication, Session Renewal, Pending-Action Redirect & Protected Code Client
+ * Supports real Supabase Google OAuth (PKCE), server-rate-limited Email/Password Login & Registration,
+ * Email Verification, Forgot/Reset Password, and server-authorized Flutter source retrieval.
  */
 
 import { createClient } from '@supabase/supabase-js';
-import { escapeHtml } from './security.js';
-import { sound } from './audio.js';
 import { syncFavoritesWithSupabase } from './favorites.js';
+import {
+  validateLoginInput,
+  validateRegistrationInput,
+  validateEmail,
+  validateResetPasswordInput
+} from './auth-validation.js';
+import { triggerDartDownload } from './code-generator.js';
 
-export const ALLOWED_PROVIDERS = ['github', 'google'];
+export const ALLOWED_OAUTH_PROVIDERS = ['google'];
+const PENDING_ACTION_KEY = 'dartnova_pending_auth_action';
+const RECENT_STORAGE_PREFIX = 'dartnova_recent_';
+const MAX_RECENT_ITEMS = 12;
 
 const SUPABASE_URL = import.meta.env?.VITE_SUPABASE_URL || '';
 const SUPABASE_KEY =
@@ -28,13 +37,20 @@ export const supabase =
       })
     : null;
 
+// In-memory cache of server-unlocked Flutter code (wiped immediately on logout)
+const protectedCodeCache = new Map();
+let recentCloudAvailable = true;
+
 export function isAuthConfigured(client = supabase) {
   return Boolean(client);
 }
 
+export function clearProtectedCodeCache() {
+  protectedCodeCache.clear();
+}
+
 /**
- * Remove OAuth PKCE query params (?code=, ?error=, ?error_description=)
- * after session handling while preserving DartNova's hash route (#playground/...).
+ * Remove OAuth PKCE query params (?code=, ?error=) while preserving DartNova hash routes.
  */
 export function cleanOAuthCallbackUrl(win = window) {
   try {
@@ -51,31 +67,122 @@ export function cleanOAuthCallbackUrl(win = window) {
       const nextUrl = `${url.pathname}${url.search}${url.hash}`;
       win.history.replaceState({}, '', nextUrl);
     }
-  } catch (_) {
-    // Ignore restricted history environments
-  }
+  } catch (_) {}
 }
 
 /**
- * Safely extract display metadata from a Supabase user object.
+ * Extract safe, XSS-clean display info from a Supabase user object.
  */
 export function getUserDisplay(user) {
-  if (!user) return { name: '', email: '', avatarUrl: '', initial: '?' };
+  if (!user) {
+    return { id: '', name: '', email: '', avatarUrl: '', initial: '?', createdAt: null, emailVerified: false };
+  }
   const meta = user.user_metadata || {};
   const email = typeof user.email === 'string' ? user.email : '';
   const name =
     (typeof meta.full_name === 'string' && meta.full_name.trim()) ||
-    (typeof meta.user_name === 'string' && meta.user_name.trim()) ||
     (typeof meta.name === 'string' && meta.name.trim()) ||
+    (typeof meta.user_name === 'string' && meta.user_name.trim()) ||
     (email ? email.split('@')[0] : 'Developer');
   const rawAvatar = typeof meta.avatar_url === 'string' ? meta.avatar_url.trim() : '';
   const avatarUrl = /^https:\/\//i.test(rawAvatar) ? rawAvatar : '';
   const initial = (name[0] || 'D').toUpperCase();
-  return { name, email, avatarUrl, initial };
+  return {
+    id: user.id || '',
+    name,
+    email,
+    avatarUrl,
+    initial,
+    createdAt: user.created_at || null,
+    emailVerified: Boolean(user.email_confirmed_at)
+  };
 }
 
-export async function signInWithOAuth(provider, client = supabase) {
-  if (!ALLOWED_PROVIDERS.includes(provider)) {
+// ============================================================================
+// PENDING ACTION & POST-LOGIN REDIRECT ENGINE
+// ============================================================================
+
+export function savePendingAuthAction(actionObj) {
+  if (!actionObj || typeof actionObj !== 'object') return;
+  try {
+    sessionStorage.setItem(
+      PENDING_ACTION_KEY,
+      JSON.stringify({
+        componentId: actionObj.componentId || null,
+        action: actionObj.action || 'view-code',
+        codeTab: actionObj.codeTab || 'usage',
+        message: actionObj.message || 'Sign in to unlock the code and start building.',
+        savedAt: Date.now()
+      })
+    );
+  } catch (_) {}
+}
+
+export function getPendingAuthAction() {
+  try {
+    const raw = sessionStorage.getItem(PENDING_ACTION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    // Expire stale pending intents after 30 minutes
+    if (parsed.savedAt && Date.now() - parsed.savedAt > 30 * 60 * 1000) {
+      sessionStorage.removeItem(PENDING_ACTION_KEY);
+      return null;
+    }
+    return parsed;
+  } catch (_) {
+    return null;
+  }
+}
+
+export function clearPendingAuthAction() {
+  try {
+    sessionStorage.removeItem(PENDING_ACTION_KEY);
+  } catch (_) {}
+}
+
+/**
+ * Gate any protected action (Get Code, Copy Code, Download, DartPad, Profile).
+ * Returns true if user is authenticated; otherwise saves intended action, opens auth modal, and returns false.
+ */
+export function requireAuthOrPrompt(store, pendingAction = {}) {
+  if (store.getState().user) return true;
+  const notice = pendingAction.message || 'Sign in to unlock the code and start building.';
+  savePendingAuthAction({ ...pendingAction, message: notice });
+  store.setState({
+    authModalOpen: true,
+    authModalMode: pendingAction.mode || 'login',
+    authModalNotice: notice,
+    authError: null,
+    authSuccess: null
+  });
+  return false;
+}
+
+export function openAuthModal(store, mode = 'login', notice = '') {
+  store.setState({
+    authModalOpen: true,
+    authModalMode: mode,
+    authModalNotice: notice,
+    authError: null,
+    authSuccess: null
+  });
+}
+
+export function closeAuthModal(store) {
+  store.setState({
+    authModalOpen: false,
+    authError: null,
+    authSuccess: null
+  });
+}
+
+// ============================================================================
+// AUTHENTICATION METHODS (GOOGLE PKCE + SERVER-VALIDATED EMAIL/PASSWORD)
+// ============================================================================
+
+export async function signInWithOAuth(provider = 'google', client = supabase) {
+  if (!ALLOWED_OAUTH_PROVIDERS.includes(provider)) {
     return { ok: false, error: 'Unsupported OAuth provider.' };
   }
   if (!client) {
@@ -85,32 +192,377 @@ export async function signInWithOAuth(provider, client = supabase) {
     const redirectTo = `${window.location.origin}${window.location.pathname}`;
     const { error } = await client.auth.signInWithOAuth({
       provider,
-      options: { redirectTo }
+      options: {
+        redirectTo,
+        queryParams: { access_type: 'offline', prompt: 'select_account' }
+      }
     });
-    if (error) {
-      return { ok: false, error: error.message || 'Sign-in failed.' };
-    }
+    if (error) return { ok: false, error: error.message || 'Google sign-in failed.' };
     return { ok: true, error: null };
   } catch (err) {
-    return { ok: false, error: err?.message || 'Unable to start sign-in.' };
+    return { ok: false, error: err?.message || 'Unable to start Google sign-in.' };
   }
 }
 
-export async function signOut(client = supabase) {
-  if (!client) return { ok: true, error: null };
+export async function signInWithEmail({ email, password }, { client = supabase, fetchImpl = fetch } = {}) {
+  const check = validateLoginInput({ email, password });
+  if (!check.valid) {
+    return { ok: false, error: 'Please fix the highlighted fields.', fieldErrors: check.errors };
+  }
+  if (!client) {
+    return { ok: false, error: 'Supabase authentication is not configured.' };
+  }
+
   try {
-    const { error } = await client.auth.signOut();
-    if (error) return { ok: false, error: error.message || 'Sign-out failed.' };
+    const res = await fetchImpl('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: check.normalized.email, password })
+    });
+    const data = await res.json().catch(() => ({}));
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        error: data.error || 'Invalid email or password.',
+        fieldErrors: data.fieldErrors || {}
+      };
+    }
+
+    if (data.session?.access_token && data.session?.refresh_token) {
+      await client.auth.setSession({
+        access_token: data.session.access_token,
+        refresh_token: data.session.refresh_token
+      });
+    }
+
+    return { ok: true, user: data.user, session: data.session, error: null };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Network error while signing in.' };
+  }
+}
+
+export async function registerWithEmail(payload, { client = supabase, fetchImpl = fetch } = {}) {
+  const check = validateRegistrationInput(payload);
+  if (!check.valid) {
+    return { ok: false, error: 'Please fix the highlighted registration fields.', fieldErrors: check.errors };
+  }
+  if (!client) {
+    return { ok: false, error: 'Supabase authentication is not configured.' };
+  }
+
+  try {
+    const res = await fetchImpl('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fullName: check.normalized.fullName,
+        email: check.normalized.email,
+        password: payload.password,
+        confirmPassword: payload.confirmPassword,
+        acceptTerms: Boolean(payload.acceptTerms),
+        redirectOrigin: typeof window !== 'undefined' ? window.location.origin : ''
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        error: data.error || 'Unable to create account.',
+        fieldErrors: data.fieldErrors || {}
+      };
+    }
+
+    if (data.session?.access_token && data.session?.refresh_token) {
+      await client.auth.setSession({
+        access_token: data.session.access_token,
+        refresh_token: data.session.refresh_token
+      });
+    }
+
+    return {
+      ok: true,
+      user: data.user,
+      session: data.session,
+      emailConfirmationRequired: Boolean(data.emailConfirmationRequired),
+      message: data.message || 'Account created successfully.'
+    };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Network error while registering.' };
+  }
+}
+
+export async function requestPasswordReset(email, { fetchImpl = fetch } = {}) {
+  const check = validateEmail(email);
+  if (!check.valid) {
+    return { ok: false, error: check.message, fieldErrors: { email: check.message } };
+  }
+
+  try {
+    const res = await fetchImpl('/api/auth/forgot-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: check.value,
+        redirectOrigin: typeof window !== 'undefined' ? window.location.origin : ''
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, status: res.status, error: data.error || 'Unable to send reset link.' };
+    }
+    return {
+      ok: true,
+      message: data.message || 'If an account exists for that email, a password reset link has been sent.'
+    };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Network error requesting password reset.' };
+  }
+}
+
+export async function completePasswordReset({ password, confirmPassword }, client = supabase) {
+  const check = validateResetPasswordInput({ password, confirmPassword });
+  if (!check.valid) {
+    return { ok: false, error: 'Please fix the highlighted password fields.', fieldErrors: check.errors };
+  }
+  if (!client) {
+    return { ok: false, error: 'Supabase authentication is not configured.' };
+  }
+  try {
+    const { error } = await client.auth.updateUser({ password });
+    if (error) return { ok: false, error: error.message || 'Unable to update password.' };
+    return { ok: true, message: 'Your password has been updated successfully.' };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Unable to update password.' };
+  }
+}
+
+export async function signOut(store = null, client = supabase) {
+  clearProtectedCodeCache();
+  clearPendingAuthAction();
+  try {
+    if (client) {
+      const { error } = await client.auth.signOut();
+      if (error) return { ok: false, error: error.message || 'Sign-out failed.' };
+    }
+    if (store) {
+      const updates = { user: null, authError: null, authSuccess: null, authModalOpen: false };
+      if (store.getState().currentView === 'profile') {
+        updates.currentView = 'landing';
+        if (typeof window !== 'undefined') window.location.hash = 'landing';
+      }
+      store.setState(updates);
+    }
     return { ok: true, error: null };
   } catch (err) {
     return { ok: false, error: err?.message || 'Unable to sign out.' };
   }
 }
 
-/**
- * Initialize Supabase PKCE session restoration & auth state listener.
- */
-export function initAuth(store, client = supabase) {
+// ============================================================================
+// PROTECTED SOURCE CODE API CLIENT (SERVER-SIDE AUTHORIZATION + SESSION RENEWAL)
+// ============================================================================
+
+async function getActiveSessionToken(client = supabase) {
+  if (!client) return null;
+  try {
+    const { data } = await client.auth.getSession();
+    return {
+      token: data?.session?.access_token || null,
+      userId: data?.session?.user?.id || null
+    };
+  } catch (_) {
+    return { token: null, userId: null };
+  }
+}
+
+async function fetchWithSessionRenewal(url, bodyObj, { client = supabase, fetchImpl = fetch } = {}) {
+  const sessionInfo = await getActiveSessionToken(client);
+  if (!sessionInfo?.token) {
+    return { res: null, status: 401, code: 'AUTH_REQUIRED', error: 'Sign in to unlock the code and start building.' };
+  }
+
+  const doRequest = (token) =>
+    fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify(bodyObj || {})
+    });
+
+  let res = await doRequest(sessionInfo.token);
+
+  // Attempt one automatic session renewal if access token just expired
+  if (res.status === 401 && client?.auth?.refreshSession) {
+    try {
+      const { data: refreshed } = await client.auth.refreshSession();
+      const freshToken = refreshed?.session?.access_token;
+      if (freshToken) {
+        res = await doRequest(freshToken);
+      }
+    } catch (_) {}
+  }
+
+  return { res, status: res.status, userId: sessionInfo.userId };
+}
+
+export async function fetchProtectedComponentCode(componentId, props = {}, deps = {}) {
+  const client = deps.client !== undefined ? deps.client : supabase;
+  const fetchImpl = deps.fetchImpl || fetch;
+
+  const sessionInfo = await getActiveSessionToken(client);
+  if (!sessionInfo?.token) {
+    return { ok: false, status: 401, code: 'AUTH_REQUIRED', error: 'Sign in to unlock the code and start building.' };
+  }
+
+  const cacheKey = `${sessionInfo.userId}:${componentId}:${JSON.stringify(props || {})}`;
+  if (protectedCodeCache.has(cacheKey)) {
+    return { ok: true, status: 200, data: protectedCodeCache.get(cacheKey) };
+  }
+
+  try {
+    const attempt = await fetchWithSessionRenewal(
+      `/api/components/${encodeURIComponent(componentId)}/code`,
+      { props },
+      { client, fetchImpl }
+    );
+    if (!attempt.res) {
+      return { ok: false, status: 401, code: attempt.code, error: attempt.error };
+    }
+
+    const payload = await attempt.res.json().catch(() => ({}));
+    if (!attempt.res.ok) {
+      return {
+        ok: false,
+        status: attempt.res.status,
+        code: payload.code || 'REQUEST_FAILED',
+        error: payload.error || 'Unable to load protected source code.'
+      };
+    }
+
+    protectedCodeCache.set(cacheKey, payload);
+    return { ok: true, status: 200, data: payload };
+  } catch (err) {
+    return { ok: false, status: 0, code: 'NETWORK_ERROR', error: err?.message || 'Network error loading source code.' };
+  }
+}
+
+export async function downloadProtectedComponentCode(componentId, props = {}, deps = {}) {
+  const client = deps.client !== undefined ? deps.client : supabase;
+  const fetchImpl = deps.fetchImpl || fetch;
+
+  try {
+    const attempt = await fetchWithSessionRenewal(
+      `/api/components/${encodeURIComponent(componentId)}/download`,
+      { props },
+      { client, fetchImpl }
+    );
+    if (!attempt.res) {
+      return { ok: false, status: 401, error: attempt.error };
+    }
+    if (!attempt.res.ok) {
+      const payload = await attempt.res.json().catch(() => ({}));
+      return { ok: false, status: attempt.res.status, error: payload.error || 'Download unauthorized.' };
+    }
+
+    const dartCode = await attempt.res.text();
+    const dl = triggerDartDownload(`${componentId}.dart`, dartCode);
+    return { ok: dl.success, status: 200, fileName: dl.fileName };
+  } catch (err) {
+    return { ok: false, status: 0, error: err?.message || 'Unable to download source file.' };
+  }
+}
+
+// ============================================================================
+// RECENTLY ACCESSED COMPONENTS TRACKER (USER DASHBOARD)
+// ============================================================================
+
+export function getRecentComponents(userId) {
+  if (!userId) return [];
+  try {
+    const raw = localStorage.getItem(`${RECENT_STORAGE_PREFIX}${userId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter(item => item && typeof item.id === 'string') : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+export function recordRecentComponent(componentId, user, client = supabase) {
+  if (!componentId || !user?.id) return [];
+  const key = `${RECENT_STORAGE_PREFIX}${user.id}`;
+  const now = new Date().toISOString();
+  const current = getRecentComponents(user.id).filter(item => item.id !== componentId);
+  const next = [{ id: componentId, accessedAt: now }, ...current].slice(0, MAX_RECENT_ITEMS);
+
+  try {
+    localStorage.setItem(key, JSON.stringify(next));
+  } catch (_) {}
+
+  if (client && recentCloudAvailable) {
+    Promise.resolve(
+      client
+        .from('user_recent_components')
+        .upsert({ user_id: user.id, component_id: componentId, accessed_at: now }, { onConflict: 'user_id,component_id' })
+    )
+      .then(({ error }) => {
+        if (error && (error.code === '42P01' || error.code === 'PGRST205')) {
+          recentCloudAvailable = false;
+        }
+      })
+      .catch(() => {});
+  }
+
+  return next;
+}
+
+export async function syncRecentComponentsWithSupabase(user, client = supabase) {
+  if (!user?.id || !client || !recentCloudAvailable) return getRecentComponents(user?.id);
+  try {
+    const { data, error } = await client
+      .from('user_recent_components')
+      .select('component_id, accessed_at')
+      .eq('user_id', user.id)
+      .order('accessed_at', { ascending: false })
+      .limit(MAX_RECENT_ITEMS);
+
+    if (error) {
+      if (error.code === '42P01' || error.code === 'PGRST205') recentCloudAvailable = false;
+      return getRecentComponents(user.id);
+    }
+
+    const local = getRecentComponents(user.id);
+    const mergedMap = new Map();
+    for (const row of data || []) {
+      if (row.component_id) mergedMap.set(row.component_id, { id: row.component_id, accessedAt: row.accessed_at });
+    }
+    for (const item of local) {
+      if (!mergedMap.has(item.id)) mergedMap.set(item.id, item);
+    }
+    const merged = Array.from(mergedMap.values())
+      .sort((a, b) => new Date(b.accessedAt || 0) - new Date(a.accessedAt || 0))
+      .slice(0, MAX_RECENT_ITEMS);
+
+    try {
+      localStorage.setItem(`${RECENT_STORAGE_PREFIX}${user.id}`, JSON.stringify(merged));
+    } catch (_) {}
+    return merged;
+  } catch (_) {
+    return getRecentComponents(user.id);
+  }
+}
+
+// ============================================================================
+// AUTH INITIALIZATION & POST-LOGIN REDIRECT HANDLER
+// ============================================================================
+
+export function initAuth(store, { client = supabase, onAuthenticated = null } = {}) {
   if (!client) {
     store.setState({ user: null, authLoading: false, authError: null });
     return () => {};
@@ -118,213 +570,89 @@ export function initAuth(store, client = supabase) {
 
   store.setState({ authLoading: true });
 
-  // Surface any OAuth redirect error cleanly
+  // Surface OAuth callback error params cleanly
   try {
     const params = new URLSearchParams(window.location.search);
     const errDesc = params.get('error_description') || params.get('error');
     if (errDesc) {
-      store.setState({ authError: errDesc });
+      store.setState({
+        authError: errDesc,
+        authModalOpen: true,
+        authModalMode: 'login'
+      });
       cleanOAuthCallbackUrl(window);
     }
   } catch (_) {}
+
+  const handleUserSession = async (user, event = '') => {
+    const prevUserId = store.getState().user?.id || null;
+    const nextUserId = user?.id || null;
+
+    if (prevUserId && prevUserId !== nextUserId) {
+      clearProtectedCodeCache();
+    }
+
+    if (event === 'PASSWORD_RECOVERY') {
+      store.setState({
+        user,
+        authLoading: false,
+        authModalOpen: true,
+        authModalMode: 'reset-password',
+        authModalNotice: 'Choose a strong new password for your DartNova account.',
+        authError: null
+      });
+      return;
+    }
+
+    const updates = {
+      user,
+      authLoading: false,
+      authError: null
+    };
+
+    if (user && !prevUserId) {
+      updates.authModalOpen = false;
+      updates.authModalNotice = '';
+    }
+
+    store.setState(updates);
+    cleanOAuthCallbackUrl(window);
+
+    if (user) {
+      await Promise.all([
+        syncFavoritesWithSupabase(user, client),
+        syncRecentComponentsWithSupabase(user, client)
+      ]);
+      const recents = getRecentComponents(user.id);
+      store.setState({ recentComponents: recents });
+
+      if (typeof onAuthenticated === 'function') {
+        onAuthenticated(user);
+      }
+    } else {
+      store.setState({ recentComponents: [] });
+    }
+  };
 
   client.auth
     .getSession()
     .then(({ data, error }) => {
       const user = data?.session?.user ?? null;
-      store.setState({
-        user,
-        authLoading: false,
-        authError: error ? error.message : store.getState().authError
-      });
-      cleanOAuthCallbackUrl(window);
-      syncFavoritesWithSupabase(user, client);
+      if (error) {
+        store.setState({ user: null, authLoading: false, authError: error.message });
+        return;
+      }
+      handleUserSession(user, 'INITIAL_SESSION');
     })
-    .catch((err) => {
-      console.warn('Auth session check failed:', err);
+    .catch(() => {
       store.setState({ user: null, authLoading: false });
     });
 
-  const { data: listener } = client.auth.onAuthStateChange((_event, session) => {
-    const user = session?.user ?? null;
-    store.setState({ user, authLoading: false, authError: null });
-    cleanOAuthCallbackUrl(window);
-    syncFavoritesWithSupabase(user, client);
+  const { data: listener } = client.auth.onAuthStateChange((event, session) => {
+    handleUserSession(session?.user ?? null, event);
   });
 
   return () => {
     listener?.subscription?.unsubscribe?.();
-  };
-}
-
-const GITHUB_ICON = `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg>`;
-const GOOGLE_ICON = `<svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path fill="#EA4335" d="M12 10.2v3.9h5.5c-.24 1.26-.96 2.33-2.04 3.04l3.3 2.56c1.92-1.77 3.04-4.38 3.04-7.48 0-.72-.06-1.42-.18-2.08H12z"/><path fill="#4285F4" d="M23.8 12.22c0-.72-.06-1.42-.18-2.08H12v3.9h5.5c-.24 1.26-.96 2.33-2.04 3.04l3.3 2.56c1.92-1.77 3.04-4.38 3.04-7.42z"/><path fill="#FBBC05" d="M5.28 14.28a7.18 7.18 0 0 1 0-4.56L1.98 7.16a11.98 11.98 0 0 0 0 9.68l3.3-2.56z"/><path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.95-2.9l-3.3-2.56c-.92.62-2.1.98-4.65.98-3.04 0-5.62-2.05-6.54-4.82l-3.3 2.56C4.14 21.3 7.79 24 12 24z"/><path fill="#EA4335" d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.23 0 12 0 7.79 0 4.14 2.7 1.98 6.84l3.3 2.56C6.2 6.63 8.96 4.76 12 4.76z"/></svg>`;
-
-/**
- * Render responsive Sign In / User Account controls in header & mobile drawer.
- */
-export function setupAuthUI(headerMount, mobileMount, store, client = supabase) {
-  if (!isAuthConfigured(client)) {
-    if (headerMount) headerMount.innerHTML = '';
-    if (mobileMount) mobileMount.innerHTML = '';
-    return () => {};
-  }
-
-  let menuOpen = false;
-
-  const handleProviderClick = async (provider) => {
-    sound.playClick();
-    store.setState({ authError: null });
-    const res = await signInWithOAuth(provider, client);
-    if (!res.ok) {
-      store.setState({ authError: res.error });
-    }
-  };
-
-  const handleSignOutClick = async () => {
-    sound.playClick();
-    menuOpen = false;
-    const res = await signOut(client);
-    if (!res.ok) {
-      store.setState({ authError: res.error });
-    }
-  };
-
-  const render = () => {
-    const { user, authLoading, authError } = store.getState();
-
-    if (headerMount) {
-      if (authLoading) {
-        headerMount.innerHTML = `<span class="auth-loading-pill" aria-label="Checking session">...</span>`;
-      } else if (user) {
-        const info = getUserDisplay(user);
-        headerMount.innerHTML = `
-          <div class="auth-menu-wrap">
-            <button type="button" class="auth-user-btn" id="auth-menu-toggle" aria-expanded="${menuOpen}" aria-haspopup="menu" aria-label="Account menu">
-              ${info.avatarUrl
-                ? `<img class="auth-avatar" src="${escapeHtml(info.avatarUrl)}" alt="${escapeHtml(info.name)}" width="24" height="24" referrerpolicy="no-referrer" />`
-                : `<span class="auth-avatar auth-avatar-initial">${escapeHtml(info.initial)}</span>`}
-              <span class="auth-user-name">${escapeHtml(info.name)}</span>
-            </button>
-            ${menuOpen ? `
-              <div class="auth-dropdown" role="menu">
-                <div class="auth-dropdown-header">
-                  <div class="auth-dropdown-name">${escapeHtml(info.name)}</div>
-                  ${info.email ? `<div class="auth-dropdown-email">${escapeHtml(info.email)}</div>` : ''}
-                </div>
-                <button type="button" class="auth-dropdown-action auth-signout-btn" role="menuitem">Sign out</button>
-              </div>
-            ` : ''}
-          </div>
-        `;
-      } else {
-        headerMount.innerHTML = `
-          <div class="auth-menu-wrap">
-            <button type="button" class="btn btn-secondary auth-signin-btn" id="auth-menu-toggle" aria-expanded="${menuOpen}" aria-haspopup="menu">
-              <span>Sign in</span>
-            </button>
-            ${menuOpen ? `
-              <div class="auth-dropdown" role="menu" aria-label="Sign in options">
-                <div class="auth-dropdown-title">Sign in to DartNova</div>
-                <button type="button" class="auth-provider-btn" data-oauth-provider="github" role="menuitem">
-                  ${GITHUB_ICON}<span>Continue with GitHub</span>
-                </button>
-                <button type="button" class="auth-provider-btn" data-oauth-provider="google" role="menuitem">
-                  ${GOOGLE_ICON}<span>Continue with Google</span>
-                </button>
-                ${authError ? `<div class="auth-error" role="alert">${escapeHtml(authError)}</div>` : ''}
-              </div>
-            ` : ''}
-          </div>
-        `;
-      }
-
-      const toggleBtn = headerMount.querySelector('#auth-menu-toggle');
-      if (toggleBtn) {
-        toggleBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          sound.playClick();
-          menuOpen = !menuOpen;
-          render();
-        });
-      }
-
-      headerMount.querySelectorAll('[data-oauth-provider]').forEach((btn) => {
-        btn.addEventListener('click', () => handleProviderClick(btn.getAttribute('data-oauth-provider')));
-      });
-
-      const signOutBtn = headerMount.querySelector('.auth-signout-btn');
-      if (signOutBtn) {
-        signOutBtn.addEventListener('click', handleSignOutClick);
-      }
-    }
-
-    if (mobileMount) {
-      if (user) {
-        const info = getUserDisplay(user);
-        mobileMount.innerHTML = `
-          <div class="mobile-auth-signed-in">
-            <div class="mobile-auth-user">
-              <span class="auth-avatar auth-avatar-initial">${escapeHtml(info.initial)}</span>
-              <div>
-                <div class="auth-dropdown-name">${escapeHtml(info.name)}</div>
-                ${info.email ? `<div class="auth-dropdown-email">${escapeHtml(info.email)}</div>` : ''}
-              </div>
-            </div>
-            <button type="button" class="btn btn-secondary mobile-auth-signout" style="width:100%;">Sign out</button>
-          </div>
-        `;
-        mobileMount.querySelector('.mobile-auth-signout')?.addEventListener('click', handleSignOutClick);
-      } else {
-        mobileMount.innerHTML = `
-          <div class="mobile-auth-buttons">
-            <button type="button" class="auth-provider-btn" data-oauth-provider="github">${GITHUB_ICON}<span>Continue with GitHub</span></button>
-            <button type="button" class="auth-provider-btn" data-oauth-provider="google">${GOOGLE_ICON}<span>Continue with Google</span></button>
-            ${authError ? `<div class="auth-error" role="alert">${escapeHtml(authError)}</div>` : ''}
-          </div>
-        `;
-        mobileMount.querySelectorAll('[data-oauth-provider]').forEach((btn) => {
-          btn.addEventListener('click', () => handleProviderClick(btn.getAttribute('data-oauth-provider')));
-        });
-      }
-    }
-  };
-
-  const handleOutsideClick = (e) => {
-    if (menuOpen && headerMount && !headerMount.contains(e.target)) {
-      menuOpen = false;
-      render();
-    }
-  };
-
-  const handleKeyDown = (e) => {
-    if (e.key === 'Escape' && menuOpen) {
-      menuOpen = false;
-      render();
-    }
-  };
-
-  document.addEventListener('click', handleOutsideClick);
-  window.addEventListener('keydown', handleKeyDown);
-
-  render();
-
-  const unsubscribe = store.subscribe((state, prev) => {
-    if (
-      state.user !== prev?.user ||
-      state.authLoading !== prev?.authLoading ||
-      state.authError !== prev?.authError
-    ) {
-      if (state.user !== prev?.user) {
-        menuOpen = false;
-      }
-      render();
-    }
-  });
-
-  return () => {
-    document.removeEventListener('click', handleOutsideClick);
-    window.removeEventListener('keydown', handleKeyDown);
-    unsubscribe();
   };
 }
