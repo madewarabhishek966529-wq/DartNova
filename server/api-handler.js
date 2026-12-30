@@ -32,6 +32,21 @@ function sendJson(res, status, payload, extraHeaders = {}) {
   res.end(JSON.stringify(payload));
 }
 
+function resolveSafeOrigin(req, candidateOrigin) {
+  const host = req.headers.host || 'localhost:3000';
+  const protoHeader = req.headers['x-forwarded-proto'];
+  const defaultProto = typeof protoHeader === 'string' && protoHeader.split(',')[0].trim() === 'https' ? 'https' : 'http';
+  const fallback = `${defaultProto}://${host}`;
+  if (typeof candidateOrigin !== 'string') return fallback;
+  try {
+    const parsed = new URL(candidateOrigin);
+    if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.host === host) {
+      return parsed.origin;
+    }
+  } catch (_) {}
+  return fallback;
+}
+
 function getClientIp(req) {
   const xff = req.headers['x-forwarded-for'];
   if (typeof xff === 'string' && xff.trim()) {
@@ -219,9 +234,7 @@ export function createApiHandler(options = {}) {
         return sendJson(res, 400, { error: 'Please fix the highlighted registration fields.', fieldErrors: validation.errors });
       }
 
-      const origin = typeof body.redirectOrigin === 'string' && /^https?:\/\//i.test(body.redirectOrigin)
-        ? body.redirectOrigin
-        : `http://${req.headers.host || 'localhost:3000'}`;
+      const origin = resolveSafeOrigin(req, body.redirectOrigin);
 
       try {
         const { data, error } = await authClient.auth.signUp({
@@ -340,9 +353,7 @@ export function createApiHandler(options = {}) {
         return sendJson(res, 400, { error: emailCheck.message, fieldErrors: { email: emailCheck.message } });
       }
 
-      const origin = typeof body.redirectOrigin === 'string' && /^https?:\/\//i.test(body.redirectOrigin)
-        ? body.redirectOrigin
-        : `http://${req.headers.host || 'localhost:3000'}`;
+      const origin = resolveSafeOrigin(req, body.redirectOrigin);
 
       try {
         await authClient.auth.resetPasswordForEmail(emailCheck.value, {

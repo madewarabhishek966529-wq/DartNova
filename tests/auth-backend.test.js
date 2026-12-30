@@ -1,5 +1,13 @@
+// @vitest-environment node
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createAppServer } from '../server/index.js';
+
+const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const DIST_DIR = path.join(ROOT_DIR, 'dist');
 
 function createServerAuthMock() {
   const validUsers = new Map([
@@ -234,5 +242,67 @@ describe('Backend Authorization, Auth APIs & Security Integration Tests', () => 
     });
     expect(blocked.status).toBe(429);
     expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThanOrEqual(1);
+  });
+
+  it('blocks direct unauthenticated GET download and path traversal attempts to sensitive files', async () => {
+    const directDl = await fetch(`${baseUrl}/api/components/pop-button/download`);
+    expect(directDl.status).toBe(401);
+    expect(await directDl.text()).not.toContain('class NovaPopButton');
+
+    const rawTraversal = await new Promise((resolve, reject) => {
+      const { port } = server.address();
+      const req = http.request({ host: '127.0.0.1', port, path: '/%2e%2e/.env.local', method: 'GET' }, (res) => {
+        let body = '';
+        res.on('data', (c) => { body += c; });
+        res.on('end', () => resolve({ status: res.statusCode, body }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    expect(rawTraversal.status).toBe(403);
+    expect(rawTraversal.body).not.toContain('SUPABASE');
+
+    const dotfileProbe = await fetch(`${baseUrl}/.env.local`);
+    expect(dotfileProbe.status).toBe(403);
+    expect(await dotfileProbe.text()).not.toContain('SUPABASE');
+
+    if (fs.existsSync(path.join(DIST_DIR, 'index.html'))) {
+      const home = await fetch(`${baseUrl}/`);
+      expect(home.status).toBe(200);
+      expect(home.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(home.headers.get('x-frame-options')).toBe('DENY');
+      const html = await home.text();
+      expect(html).toContain('DartNova');
+    }
+  });
+
+  it('inspects production dist/ frontend bundle to confirm zero protected Flutter source code or server secrets leak', () => {
+    const assetsDir = path.join(DIST_DIR, 'assets');
+    if (!fs.existsSync(assetsDir)) return;
+
+    const jsFiles = fs.readdirSync(assetsDir).filter((f) => f.endsWith('.js'));
+    expect(jsFiles.length).toBeGreaterThan(0);
+
+    const forbiddenSnippets = [
+      'class NovaPopButton',
+      'class RadialGlowButton',
+      'class Cursor3DCard',
+      'class KineticMarquee',
+      'class ProceduralNeonGauge',
+      'class SwipeablePhysicsCard',
+      'class StaggeredListView',
+      'class GlassModalSheet',
+      'class ParticleExplosionCanvas',
+      'class VoiceOrb',
+      'SUPABASE_SERVICE_ROLE_KEY',
+      'LIVE_FLUTTER_CODE'
+    ];
+
+    for (const file of jsFiles) {
+      const content = fs.readFileSync(path.join(assetsDir, file), 'utf8');
+      for (const forbidden of forbiddenSnippets) {
+        expect(content, `Leaked "${forbidden}" in dist/assets/${file}`).not.toContain(forbidden);
+      }
+    }
   });
 });

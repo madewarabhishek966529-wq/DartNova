@@ -7,7 +7,7 @@
 import { COMPONENTS } from '../registry/components.js';
 import { escapeHtml } from '../utils/security.js';
 import { sound } from '../utils/audio.js';
-import { getUserDisplay, getRecentComponents, signOut, openAuthModal } from '../utils/auth.js';
+import { getUserDisplay, getRecentComponents, signOut, requireAuthOrPrompt } from '../utils/auth.js';
 
 function formatMemberDate(isoStr) {
   if (!isoStr) return 'Recently joined';
@@ -26,8 +26,20 @@ export function setupProfileView(containerEl, store, deps = {}) {
   if (!containerEl) return () => {};
 
   const render = () => {
-    const { currentView, user, favorites = [], recentComponents = [] } = store.getState();
+    const { currentView, user, authLoading, favorites = [], recentComponents = [] } = store.getState();
     if (currentView !== 'profile') return;
+
+    if (!user && authLoading) {
+      containerEl.innerHTML = `
+        <div class="profile-container">
+          <div class="profile-card profile-locked-card">
+            <span class="auth-spinner" aria-hidden="true"></span>
+            <p>Checking your session…</p>
+          </div>
+        </div>
+      `;
+      return;
+    }
 
     if (!user) {
       containerEl.innerHTML = `
@@ -41,7 +53,10 @@ export function setupProfileView(containerEl, store, deps = {}) {
       `;
       containerEl.querySelector('#profile-login-cta')?.addEventListener('click', () => {
         sound.playClick();
-        openAuthModal(store, 'login', 'Sign in to view your DartNova profile dashboard.');
+        requireAuthOrPrompt(store, {
+          action: 'profile',
+          message: 'Sign in to view your DartNova profile dashboard.'
+        });
       });
       return;
     }
@@ -146,6 +161,7 @@ export function setupProfileView(containerEl, store, deps = {}) {
     if (
       state.currentView !== prev?.currentView ||
       state.user !== prev?.user ||
+      state.authLoading !== prev?.authLoading ||
       state.favorites !== prev?.favorites ||
       state.recentComponents !== prev?.recentComponents
     ) {

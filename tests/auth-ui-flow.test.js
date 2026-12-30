@@ -4,7 +4,8 @@ import { renderLandingView } from '../src/views/landing.js';
 import { setupCodePanel } from '../src/playground/code-panel.js';
 import { setupAuthModal, setupNavbarAuthUI } from '../src/views/auth-modal.js';
 import { setupProfileView } from '../src/views/profile.js';
-import { getPendingAuthAction, clearPendingAuthAction, clearProtectedCodeCache } from '../src/utils/auth.js';
+import { setupRouter } from '../src/router.js';
+import { getPendingAuthAction, clearPendingAuthAction, clearProtectedCodeCache, initAuth } from '../src/utils/auth.js';
 
 describe('Progressive Auth UI, Protected Code Gate & Profile Dashboard Integration', () => {
   beforeEach(() => {
@@ -163,11 +164,102 @@ describe('Progressive Auth UI, Protected Code Gate & Profile Dashboard Integrati
       expect(profileEl.textContent).toContain('Ada Lovelace');
       expect(profileEl.textContent).toContain('ada@dartnova.dev');
       expect(profileEl.textContent).toContain('Pop Button');
-      expect(profileEl.textContent).toContain('3D Cursor Tilt Card');
+      expect(profileEl.textContent).toContain('Cursor Card');
       cleanProfile();
     } finally {
       cleanModal();
       cleanNav();
+      clearPendingAuthAction();
+    }
+  });
+
+  it('redirects directly back to the originally selected component after login and gates direct #profile access', async () => {
+    const landingEl = document.createElement('div');
+    const codePanelEl = document.createElement('aside');
+    document.body.append(landingEl, codePanelEl);
+
+    renderLandingView(landingEl, store);
+
+    // 1. Direct #profile access as guest opens auth prompt and stores profile intent
+    window.history.replaceState(null, '', '#profile');
+    const router = setupRouter(store);
+    expect(store.getState().currentView).toBe('profile');
+    expect(store.getState().authModalOpen).toBe(true);
+    expect(getPendingAuthAction()?.action).toBe('profile');
+
+    // 2. Guest returns to landing and clicks Get Code on a specific component (cursor-card)
+    clearPendingAuthAction();
+    window.history.replaceState(null, '', '#landing');
+    store.setState({ authModalOpen: false, currentView: 'landing' });
+    const cursorBtn = landingEl.querySelector('.featured-view-code-btn[data-id="cursor-card"]');
+    expect(cursorBtn).toBeTruthy();
+    cursorBtn.click();
+    expect(getPendingAuthAction()?.componentId).toBe('cursor-card');
+
+    // 3. Simulate Supabase SIGNED_IN event & verify post-login redirect returns to cursor-card (not homepage)
+    let authCallback = null;
+    const fakeUser = { id: 'u-redirect', email: 'builder@dartnova.dev', user_metadata: { full_name: 'Builder' } };
+    const mockClient = {
+      auth: {
+        getSession: vi.fn(async () => ({ data: { session: null } })),
+        onAuthStateChange: vi.fn((cb) => {
+          authCallback = cb;
+          return { data: { subscription: { unsubscribe: vi.fn() } } };
+        })
+      },
+      from: vi.fn(() => ({
+        select: () => ({ eq: async () => ({ data: [], error: { code: 'PGRST205' } }) }),
+        upsert: async () => ({ error: { code: 'PGRST205' } })
+      }))
+    };
+    const mockFetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        id: 'cursor-card',
+        usageSnippet: "Cursor3DCard(title: 'Holo Card')",
+        standaloneApp: 'void main() {}',
+        rawFullCode: 'class Cursor3DCard extends StatefulWidget {}'
+      })
+    }));
+
+    const panel = setupCodePanel(codePanelEl, store, { client: mockClient, fetchImpl: mockFetch });
+    let redirectedTo = null;
+    try {
+      await initAuth(store, {
+        client: mockClient,
+        onAuthenticated: () => {
+          const pending = getPendingAuthAction();
+          clearPendingAuthAction();
+          redirectedTo = pending?.componentId || null;
+          if (pending?.componentId) {
+            store.setState({
+              currentView: 'playground',
+              selectedComponentId: pending.componentId,
+              codeViewerOpen: true,
+              codeTab: 'usage'
+            });
+            window.history.replaceState(null, '', `#playground/${pending.componentId}`);
+          }
+        }
+      });
+
+      mockClient.auth.getSession.mockResolvedValue({
+        data: { session: { access_token: 'valid-jwt', user: fakeUser } }
+      });
+      await authCallback('SIGNED_IN', { access_token: 'valid-jwt', user: fakeUser });
+      await new Promise((r) => setTimeout(r, 25));
+
+      expect(redirectedTo).toBe('cursor-card');
+      expect(store.getState().currentView).toBe('playground');
+      expect(store.getState().selectedComponentId).toBe('cursor-card');
+      expect(window.location.hash).toBe('#playground/cursor-card');
+      expect(codePanelEl.textContent).toContain('Cursor3DCard');
+      expect(getPendingAuthAction()).toBeNull();
+    } finally {
+      panel.destroy();
+      router.destroy();
+      window.history.replaceState(null, '', '#');
       clearPendingAuthAction();
     }
   });

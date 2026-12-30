@@ -82,11 +82,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (pending.componentId) {
       const comp = getComponentById(pending.componentId);
+      const current = store.getState();
+      const preserveProps =
+        current.selectedComponentId === comp.id &&
+        current.componentProps &&
+        Object.keys(current.componentProps).length > 0;
       store.setState({
         currentView: 'playground',
         playgroundMode: 'inspector',
         selectedComponentId: comp.id,
-        componentProps: { ...comp.defaultProps },
+        componentProps: preserveProps ? current.componentProps : { ...comp.defaultProps },
         favoritesOnly: false,
         codeViewerOpen: true,
         codeTab: pending.codeTab || 'usage',

@@ -27,13 +27,18 @@ export function setupRouter(store) {
     const subRoute = parts[1];
 
     if (mainRoute === 'playground') {
-      const compId = subRoute || store.getState().selectedComponentId || 'pop-button';
+      const current = store.getState();
+      const compId = subRoute || current.selectedComponentId || 'pop-button';
       const comp = getComponentById(compId);
-      const user = store.getState().user;
+      const user = current.user;
+      const preserveProps =
+        current.selectedComponentId === comp.id &&
+        current.componentProps &&
+        Object.keys(current.componentProps).length > 0;
       const updates = {
         currentView: 'playground',
         selectedComponentId: comp.id,
-        componentProps: { ...comp.defaultProps },
+        componentProps: preserveProps ? current.componentProps : { ...comp.defaultProps },
         favoritesOnly: false
       };
       if (user) {

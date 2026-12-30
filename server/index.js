@@ -29,7 +29,7 @@ const MIME_TYPES = {
  * Lightweight local .env loader (no external dotenv dependency needed).
  */
 export function loadLocalEnv(rootDir = ROOT_DIR) {
-  for (const name of ['.env', '.env.local']) {
+  for (const name of ['.env.local', '.env']) {
     const filePath = path.join(rootDir, name);
     if (!fs.existsSync(filePath)) continue;
     const lines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/);
@@ -52,17 +52,35 @@ export function createAppServer(options = {}) {
   const apiHandler = createApiHandler(options);
 
   const server = http.createServer(async (req, res) => {
-    const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    const rawUrl = req.url || '/';
+    const rawPathOnly = rawUrl.split('?')[0];
+    let decodedRawPath;
+    try {
+      decodedRawPath = decodeURIComponent(rawPathOnly);
+    } catch (_) {
+      res.statusCode = 400;
+      res.end('Bad Request');
+      return;
+    }
+
+    if (decodedRawPath.includes('\0') || decodedRawPath.includes('..') || /(^|\/)\.[^/]/.test(decodedRawPath)) {
+      res.statusCode = 403;
+      res.end('Forbidden');
+      return;
+    }
+
+    const reqUrl = new URL(rawUrl, `http://${req.headers.host || 'localhost'}`);
 
     if (reqUrl.pathname.startsWith('/api/')) {
       await apiHandler(req, res);
       return;
     }
 
-    // Serve static build files from dist/ with path-traversal protection
-    const cleanRel = reqUrl.pathname === '/' ? 'index.html' : reqUrl.pathname.replace(/^\/+/, '');
-    const resolved = path.resolve(distDir, cleanRel);
-    if (!resolved.startsWith(path.resolve(distDir))) {
+    // Serve static build files from dist/ with strict path-traversal protection
+    const resolvedDist = path.resolve(distDir);
+    const cleanRel = decodedRawPath === '/' ? 'index.html' : decodedRawPath.replace(/^\/+/, '');
+    const resolved = path.resolve(resolvedDist, cleanRel);
+    if (resolved !== resolvedDist && !resolved.startsWith(resolvedDist + path.sep)) {
       res.statusCode = 403;
       res.end('Forbidden');
       return;
