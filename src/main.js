@@ -61,6 +61,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // 3. Initialize Modern UI Utilities, Auth Modal & Post-Login Redirect Flow
   setupMouseGlow();
+  const syncTabVisibility = () => {
+    document.body.classList.toggle('tab-hidden', Boolean(document.hidden));
+  };
+  document.addEventListener('visibilitychange', syncTabVisibility);
+  syncTabVisibility();
   setupCommandPalette(store);
   setupAuthModal(store);
   setupNavbarAuthUI(

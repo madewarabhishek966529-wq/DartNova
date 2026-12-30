@@ -298,18 +298,38 @@ export function renderLandingView(containerEl, store) {
       `;
     }).join('');
 
-    // Mount visualizers for featured cards
-    displayedComps.forEach(comp => {
-      const box = gridEl.querySelector(`#featured-preview-${comp.id}`);
-      if (box && comp.render) {
-        try {
-          const instance = comp.render(box, { ...comp.defaultProps });
-          activeCardInstances.set(comp.id, instance);
-        } catch (e) {
-          console.warn('Failed to mount featured card preview:', comp.id, e);
-        }
+    // Mount visualizers lazily via IntersectionObserver & pause CSS animations when off-screen
+    const mountFeaturedCard = (box) => {
+      const id = box.getAttribute('data-id');
+      if (!id || activeCardInstances.has(id)) return;
+      const comp = displayedComps.find((c) => c.id === id);
+      if (!comp?.render) return;
+      try {
+        const instance = comp.render(box, { ...comp.defaultProps });
+        activeCardInstances.set(id, instance);
+      } catch (e) {
+        console.warn('Failed to mount featured card preview:', id, e);
       }
-    });
+    };
+
+    const previewBoxes = gridEl.querySelectorAll('.featured-preview-box');
+    if (typeof IntersectionObserver !== 'undefined') {
+      cardObserver = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          const box = entry.target;
+          const cardEl = box.closest('.featured-card');
+          if (entry.isIntersecting) {
+            cardEl?.classList.remove('dn-offscreen');
+            mountFeaturedCard(box);
+          } else {
+            cardEl?.classList.add('dn-offscreen');
+          }
+        }
+      }, { rootMargin: '140px 0px' });
+      previewBoxes.forEach((box) => cardObserver.observe(box));
+    } else {
+      previewBoxes.forEach(mountFeaturedCard);
+    }
 
     // Wire "Get Code" button on featured cards (Protected action -> preserves component ID)
     gridEl.querySelectorAll('.featured-view-code-btn').forEach(btn => {
@@ -381,9 +401,11 @@ export function renderLandingView(containerEl, store) {
   };
 
   if (searchInput) {
+    let heroSearchTimer = null;
     searchInput.addEventListener('input', (e) => {
       searchQuery = e.target.value;
-      renderFeaturedCards();
+      clearTimeout(heroSearchTimer);
+      heroSearchTimer = setTimeout(renderFeaturedCards, 120);
     });
 
     searchInput.addEventListener('keydown', (e) => {

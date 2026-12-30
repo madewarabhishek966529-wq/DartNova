@@ -102,8 +102,8 @@
 }
 
 @keyframes dnBarGrow {
-  0% { height: 10%; }
-  100% { height: var(--target-height, 80%); }
+  0% { transform: scaleY(0.12); }
+  100% { transform: scaleY(1); }
 }
 
 @keyframes dnCheckDraw {
@@ -132,6 +132,7 @@
   position: relative;
   overflow: hidden;
   user-select: none;
+  contain: layout style paint;
 }
 
 /* 1. Neon Glow Button */
@@ -225,7 +226,8 @@
   box-shadow: 0 6px 0 #1b8591, 0 10px 20px rgba(0, 0, 0, 0.5);
   cursor: pointer;
   transform: translateY(0);
-  transition: all 0.1s ease;
+  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.12s ease;
+  will-change: transform;
 }
 .dn-press3d-btn-widget:active,
 .dn-press3d-btn-widget.pressed {
@@ -596,8 +598,11 @@
 }
 .dn-barchart-col {
   width: 12px;
+  height: var(--target-height, 80%);
+  transform-origin: bottom;
   background: linear-gradient(180deg, var(--accent-lime) 0%, rgba(197, 255, 53, 0.2) 100%);
   border-radius: 3px 3px 0 0;
+  will-change: transform;
   animation: dnBarGrow 1s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
 }
 

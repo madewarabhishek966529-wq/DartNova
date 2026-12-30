@@ -92,15 +92,29 @@ const LIVE_COMPONENTS = [
       btn.innerHTML = `<span>${props.label}</span>`;
       btn.style.setProperty('--glow-size', `${props.glowSize}px`);
 
-      const handleMove = (e) => {
-        const rect = btn.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
-        btn.style.setProperty('--glow-x', `${x}px`);
-        btn.style.setProperty('--glow-y', `${y}px`);
-      };
+      let rect = null;
+      let gx = 0;
+      let gy = 0;
+      let rafId = null;
 
-      btn.addEventListener('mousemove', handleMove);
+      const handleEnter = () => { rect = btn.getBoundingClientRect(); };
+      const handleMove = (e) => {
+        if (!rect) rect = btn.getBoundingClientRect();
+        gx = e.clientX - rect.left;
+        gy = e.clientY - rect.top;
+        if (!rafId) {
+          rafId = requestAnimationFrame(() => {
+            btn.style.setProperty('--glow-x', `${gx}px`);
+            btn.style.setProperty('--glow-y', `${gy}px`);
+            rafId = null;
+          });
+        }
+      };
+      const handleLeave = () => { rect = null; };
+
+      btn.addEventListener('pointerenter', handleEnter, { passive: true });
+      btn.addEventListener('pointermove', handleMove, { passive: true });
+      btn.addEventListener('pointerleave', handleLeave, { passive: true });
 
       container.innerHTML = '';
       container.appendChild(btn);
@@ -110,7 +124,12 @@ const LIVE_COMPONENTS = [
           btn.style.setProperty('--glow-x', '50%');
           btn.style.setProperty('--glow-y', '50%');
         },
-        destroy: () => btn.removeEventListener('mousemove', handleMove)
+        destroy: () => {
+          if (rafId) cancelAnimationFrame(rafId);
+          btn.removeEventListener('pointerenter', handleEnter);
+          btn.removeEventListener('pointermove', handleMove);
+          btn.removeEventListener('pointerleave', handleLeave);
+        }
       };
     },
     params: [
@@ -192,32 +211,49 @@ const LIVE_COMPONENTS = [
 
       wrap.appendChild(btn);
 
+      let rect = null;
+      let dx = 0;
+      let dy = 0;
+      let rafId = null;
+
+      const handleEnter = () => { rect = wrap.getBoundingClientRect(); };
       const handleMove = (e) => {
-        const rect = wrap.getBoundingClientRect();
+        if (!rect) rect = wrap.getBoundingClientRect();
         const centerX = rect.left + rect.width / 2;
         const centerY = rect.top + rect.height / 2;
-        const dx = (e.clientX - centerX) * props.attraction;
-        const dy = (e.clientY - centerY) * props.attraction;
-        btn.style.transform = `translate(${dx}px, ${dy}px)`;
+        dx = (e.clientX - centerX) * props.attraction;
+        dy = (e.clientY - centerY) * props.attraction;
+        if (!rafId) {
+          rafId = requestAnimationFrame(() => {
+            btn.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+            rafId = null;
+          });
+        }
       };
 
       const handleLeave = () => {
-        btn.style.transform = 'translate(0px, 0px)';
+        rect = null;
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        btn.style.transform = 'translate3d(0px, 0px, 0)';
       };
 
-      wrap.addEventListener('mousemove', handleMove);
-      wrap.addEventListener('mouseleave', handleLeave);
+      wrap.addEventListener('pointerenter', handleEnter, { passive: true });
+      wrap.addEventListener('pointermove', handleMove, { passive: true });
+      wrap.addEventListener('pointerleave', handleLeave, { passive: true });
 
       container.innerHTML = '';
       container.appendChild(wrap);
 
       return {
-        restart: () => {
-          btn.style.transform = 'translate(0px, 0px)';
-        },
+        restart: handleLeave,
         destroy: () => {
-          wrap.removeEventListener('mousemove', handleMove);
-          wrap.removeEventListener('mouseleave', handleLeave);
+          if (rafId) cancelAnimationFrame(rafId);
+          wrap.removeEventListener('pointerenter', handleEnter);
+          wrap.removeEventListener('pointermove', handleMove);
+          wrap.removeEventListener('pointerleave', handleLeave);
         }
       };
     },
@@ -418,27 +454,46 @@ const LIVE_COMPONENTS = [
 
       wrap.appendChild(card);
 
+      let rect = null;
+      let px = 0;
+      let py = 0;
+      let rafId = null;
+
+      const handleEnter = () => { rect = card.getBoundingClientRect(); };
       const handleMove = (e) => {
-        const rect = card.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
-        const cx = rect.width / 2;
-        const cy = rect.height / 2;
-
-        const tiltX = ((y - cy) / cy) * -props.maxTilt;
-        const tiltY = ((x - cx) / cx) * props.maxTilt;
-
-        card.style.transform = `rotateX(${tiltX}deg) rotateY(${tiltY}deg) scale(1.03)`;
-        card.style.setProperty('--card-shine-x', `${(x / rect.width) * 100}%`);
-        card.style.setProperty('--card-shine-y', `${(y / rect.height) * 100}%`);
+        if (!rect) rect = card.getBoundingClientRect();
+        px = e.clientX - rect.left;
+        py = e.clientY - rect.top;
+        if (!rafId) {
+          rafId = requestAnimationFrame(() => {
+            if (!rect || !rect.width || !rect.height) {
+              rafId = null;
+              return;
+            }
+            const cx = rect.width / 2;
+            const cy = rect.height / 2;
+            const tiltX = ((py - cy) / cy) * -props.maxTilt;
+            const tiltY = ((px - cx) / cx) * props.maxTilt;
+            card.style.transform = `rotateX(${tiltX.toFixed(2)}deg) rotateY(${tiltY.toFixed(2)}deg) scale3d(1.03, 1.03, 1)`;
+            card.style.setProperty('--card-shine-x', `${((px / rect.width) * 100).toFixed(1)}%`);
+            card.style.setProperty('--card-shine-y', `${((py / rect.height) * 100).toFixed(1)}%`);
+            rafId = null;
+          });
+        }
       };
 
       const handleLeave = () => {
-        card.style.transform = 'rotateX(0deg) rotateY(0deg) scale(1)';
+        rect = null;
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        card.style.transform = 'rotateX(0deg) rotateY(0deg) scale3d(1, 1, 1)';
       };
 
-      card.addEventListener('mousemove', handleMove);
-      card.addEventListener('mouseleave', handleLeave);
+      card.addEventListener('pointerenter', handleEnter, { passive: true });
+      card.addEventListener('pointermove', handleMove, { passive: true });
+      card.addEventListener('pointerleave', handleLeave, { passive: true });
 
       container.innerHTML = '';
       container.appendChild(wrap);
@@ -446,8 +501,10 @@ const LIVE_COMPONENTS = [
       return {
         restart: handleLeave,
         destroy: () => {
-          card.removeEventListener('mousemove', handleMove);
-          card.removeEventListener('mouseleave', handleLeave);
+          if (rafId) cancelAnimationFrame(rafId);
+          card.removeEventListener('pointerenter', handleEnter);
+          card.removeEventListener('pointermove', handleMove);
+          card.removeEventListener('pointerleave', handleLeave);
         }
       };
     },
@@ -477,17 +534,23 @@ const LIVE_COMPONENTS = [
       canvas.innerHTML = '<div style="position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); color:#666; font-size:13px; pointer-events:none;">Move pointer across canvas</div>';
 
       const colors = ['#C5FF35', '#38DDF8', '#A78BFA', '#F59E0B', '#EF4444'];
-      let lastX = 0;
-      let lastY = 0;
+      const minDistSq = props.trailDistance * props.trailDistance;
+      let rect = null;
+      let lastX = -9999;
+      let lastY = -9999;
       let colorIdx = 0;
+      const timers = new Set();
 
+      const handleEnter = () => { rect = canvas.getBoundingClientRect(); };
+      const handleLeave = () => { rect = null; };
       const handleMove = (e) => {
-        const rect = canvas.getBoundingClientRect();
+        if (!rect) rect = canvas.getBoundingClientRect();
         const x = e.clientX - rect.left;
         const y = e.clientY - rect.top;
 
-        const dist = Math.hypot(x - lastX, y - lastY);
-        if (dist > props.trailDistance) {
+        const dx = x - lastX;
+        const dy = y - lastY;
+        if (dx * dx + dy * dy > minDistSq) {
           lastX = x;
           lastY = y;
           const item = document.createElement('div');
@@ -499,11 +562,17 @@ const LIVE_COMPONENTS = [
           colorIdx++;
 
           canvas.appendChild(item);
-          setTimeout(() => item.remove(), 800);
+          const tid = setTimeout(() => {
+            timers.delete(tid);
+            item.remove();
+          }, 800);
+          timers.add(tid);
         }
       };
 
-      canvas.addEventListener('mousemove', handleMove);
+      canvas.addEventListener('pointerenter', handleEnter, { passive: true });
+      canvas.addEventListener('pointermove', handleMove, { passive: true });
+      canvas.addEventListener('pointerleave', handleLeave, { passive: true });
 
       container.innerHTML = '';
       container.appendChild(canvas);
@@ -512,7 +581,13 @@ const LIVE_COMPONENTS = [
         restart: () => {
           canvas.querySelectorAll('.dn-trail-item').forEach(el => el.remove());
         },
-        destroy: () => canvas.removeEventListener('mousemove', handleMove)
+        destroy: () => {
+          timers.forEach((tid) => clearTimeout(tid));
+          timers.clear();
+          canvas.removeEventListener('pointerenter', handleEnter);
+          canvas.removeEventListener('pointermove', handleMove);
+          canvas.removeEventListener('pointerleave', handleLeave);
+        }
       };
     },
     params: [
@@ -807,54 +882,77 @@ const LIVE_COMPONENTS = [
 
       let animId = null;
       let phase = 0;
+      let lastTime = 0;
+      let cssW = 360;
+      let cssH = 220;
+      let destroyed = false;
+      const ctx = canvas.getContext('2d');
 
       const resize = () => {
-        canvas.width = wrap.clientWidth;
-        canvas.height = wrap.clientHeight;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        cssW = wrap.clientWidth || 360;
+        cssH = wrap.clientHeight || 220;
+        canvas.width = Math.round(cssW * dpr);
+        canvas.height = Math.round(cssH * dpr);
+        if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       };
 
-      const draw = () => {
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        const w = canvas.width;
-        const h = canvas.height;
+      const draw = (now = performance.now()) => {
+        if (destroyed || !ctx) return;
+        if (document.hidden) {
+          lastTime = 0;
+          animId = null;
+          return;
+        }
+        const dt = lastTime ? Math.min((now - lastTime) / 16.6667, 2.5) : 1;
+        lastTime = now;
 
-        ctx.clearRect(0, 0, w, h);
+        ctx.clearRect(0, 0, cssW, cssH);
 
         // Wave 1
         ctx.beginPath();
-        ctx.moveTo(0, h);
-        for (let x = 0; x <= w; x += 5) {
-          const y = h * 0.6 + Math.sin(x * props.frequency + phase) * props.amplitude;
+        ctx.moveTo(0, cssH);
+        for (let x = 0; x <= cssW; x += 6) {
+          const y = cssH * 0.6 + Math.sin(x * props.frequency + phase) * props.amplitude;
           ctx.lineTo(x, y);
         }
-        ctx.lineTo(w, h);
+        ctx.lineTo(cssW, cssH);
         ctx.fillStyle = 'rgba(56, 221, 248, 0.2)';
         ctx.fill();
 
         // Wave 2
         ctx.beginPath();
-        ctx.moveTo(0, h);
-        for (let x = 0; x <= w; x += 5) {
-          const y = h * 0.65 + Math.sin(x * (props.frequency * 1.2) + phase * 1.3) * (props.amplitude * 0.8);
+        ctx.moveTo(0, cssH);
+        for (let x = 0; x <= cssW; x += 6) {
+          const y = cssH * 0.65 + Math.sin(x * (props.frequency * 1.2) + phase * 1.3) * (props.amplitude * 0.8);
           ctx.lineTo(x, y);
         }
-        ctx.lineTo(w, h);
+        ctx.lineTo(cssW, cssH);
         ctx.fillStyle = 'rgba(197, 255, 53, 0.25)';
         ctx.fill();
 
-        phase += props.speed;
+        phase += props.speed * dt;
         animId = requestAnimationFrame(draw);
+      };
+
+      const onVisibility = () => {
+        if (!document.hidden && !destroyed && !animId) {
+          lastTime = 0;
+          animId = requestAnimationFrame(draw);
+        }
       };
 
       container.innerHTML = '';
       container.appendChild(wrap);
       resize();
+      document.addEventListener('visibilitychange', onVisibility);
       draw();
 
       return {
         restart: () => { phase = 0; },
         destroy: () => {
+          destroyed = true;
+          document.removeEventListener('visibilitychange', onVisibility);
           if (animId) cancelAnimationFrame(animId);
         }
       };
@@ -925,16 +1023,27 @@ const LIVE_COMPONENTS = [
       wrap.appendChild(canvas);
 
       let animId = null;
+      let lastTime = 0;
+      let cssW = 400;
+      let cssH = 260;
+      let destroyed = false;
       let particles = [];
+      const ctx = canvas.getContext('2d');
+      const LINK_DIST = 65;
+      const LINK_DIST_SQ = LINK_DIST * LINK_DIST;
 
       const init = () => {
-        canvas.width = wrap.clientWidth || 400;
-        canvas.height = wrap.clientHeight || 260;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        cssW = wrap.clientWidth || 400;
+        cssH = wrap.clientHeight || 260;
+        canvas.width = Math.round(cssW * dpr);
+        canvas.height = Math.round(cssH * dpr);
+        if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         particles = [];
         for (let i = 0; i < props.particleCount; i++) {
           particles.push({
-            x: Math.random() * canvas.width,
-            y: Math.random() * canvas.height,
+            x: Math.random() * cssW,
+            y: Math.random() * cssH,
             vx: (Math.random() - 0.5) * 1.5 * props.speed,
             vy: (Math.random() - 0.5) * 1.5 * props.speed,
             r: Math.random() * 2 + 1.5
@@ -942,34 +1051,43 @@ const LIVE_COMPONENTS = [
         }
       };
 
-      const draw = () => {
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const draw = (now = performance.now()) => {
+        if (destroyed || !ctx) return;
+        if (document.hidden) {
+          lastTime = 0;
+          animId = null;
+          return;
+        }
+        const dt = lastTime ? Math.min((now - lastTime) / 16.6667, 2.5) : 1;
+        lastTime = now;
 
-        // Move and draw particles
+        ctx.clearRect(0, 0, cssW, cssH);
+        ctx.fillStyle = '#C5FF35';
+
         for (let i = 0; i < particles.length; i++) {
           const p = particles[i];
-          p.x += p.vx;
-          p.y += p.vy;
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
 
-          if (p.x < 0 || p.x > canvas.width) p.vx *= -1;
-          if (p.y < 0 || p.y > canvas.height) p.vy *= -1;
+          if (p.x < 0 || p.x > cssW) p.vx *= -1;
+          if (p.y < 0 || p.y > cssH) p.vy *= -1;
 
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-          ctx.fillStyle = '#C5FF35';
           ctx.fill();
 
-          // Connect nearby
+          // Squared-distance early exit skips ~85% of sqrt calls
           for (let j = i + 1; j < particles.length; j++) {
             const p2 = particles[j];
-            const dist = Math.hypot(p.x - p2.x, p.y - p2.y);
-            if (dist < 65) {
+            const dx = p.x - p2.x;
+            const dy = p.y - p2.y;
+            const distSq = dx * dx + dy * dy;
+            if (distSq < LINK_DIST_SQ) {
+              const dist = Math.sqrt(distSq);
               ctx.beginPath();
               ctx.moveTo(p.x, p.y);
               ctx.lineTo(p2.x, p2.y);
-              ctx.strokeStyle = `rgba(197, 255, 53, ${0.4 * (1 - dist / 65)})`;
+              ctx.strokeStyle = `rgba(197, 255, 53, ${(0.4 * (1 - dist / LINK_DIST)).toFixed(3)})`;
               ctx.stroke();
             }
           }
@@ -978,14 +1096,24 @@ const LIVE_COMPONENTS = [
         animId = requestAnimationFrame(draw);
       };
 
+      const onVisibility = () => {
+        if (!document.hidden && !destroyed && !animId) {
+          lastTime = 0;
+          animId = requestAnimationFrame(draw);
+        }
+      };
+
       container.innerHTML = '';
       container.appendChild(wrap);
       init();
+      document.addEventListener('visibilitychange', onVisibility);
       draw();
 
       return {
         restart: init,
         destroy: () => {
+          destroyed = true;
+          document.removeEventListener('visibilitychange', onVisibility);
           if (animId) cancelAnimationFrame(animId);
         }
       };
@@ -1068,25 +1196,44 @@ const LIVE_COMPONENTS = [
       beam.style.height = `${props.spotlightRadius}px`;
       wrap.appendChild(beam);
 
-      const handleMove = (e) => {
-        const rect = wrap.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
-        beam.style.setProperty('--spot-x', `${x}px`);
-        beam.style.setProperty('--spot-y', `${y}px`);
-      };
+      let rect = null;
+      let sx = 0;
+      let sy = 0;
+      let rafId = null;
 
-      wrap.addEventListener('mousemove', handleMove);
+      const handleEnter = () => { rect = wrap.getBoundingClientRect(); };
+      const handleMove = (e) => {
+        if (!rect) rect = wrap.getBoundingClientRect();
+        sx = e.clientX - rect.left;
+        sy = e.clientY - rect.top;
+        if (!rafId) {
+          rafId = requestAnimationFrame(() => {
+            beam.style.setProperty('--spot-x', `${sx}px`);
+            beam.style.setProperty('--spot-y', `${sy}px`);
+            rafId = null;
+          });
+        }
+      };
+      const handleLeave = () => { rect = null; };
+
+      wrap.addEventListener('pointerenter', handleEnter, { passive: true });
+      wrap.addEventListener('pointermove', handleMove, { passive: true });
+      wrap.addEventListener('pointerleave', handleLeave, { passive: true });
 
       container.innerHTML = '';
       container.appendChild(wrap);
 
       return {
         restart: () => {
-          beam.style.setProperty('--spot-x', '50%');
-          beam.style.setProperty('--spot-y', '50%');
+          beam.style.setProperty('--spot-x', '190px');
+          beam.style.setProperty('--spot-y', '100px');
         },
-        destroy: () => wrap.removeEventListener('mousemove', handleMove)
+        destroy: () => {
+          if (rafId) cancelAnimationFrame(rafId);
+          wrap.removeEventListener('pointerenter', handleEnter);
+          wrap.removeEventListener('pointermove', handleMove);
+          wrap.removeEventListener('pointerleave', handleLeave);
+        }
       };
     },
     params: [
@@ -1328,49 +1475,68 @@ const LIVE_COMPONENTS = [
         <div style="font-size:11px; color:#555;">Releases with spring return</div>
       `;
 
+      card.style.touchAction = 'pan-y';
+      card.style.willChange = 'transform';
+
       let isDragging = false;
       let startX = 0;
       let curX = 0;
+      let rafId = null;
 
       const onStart = (e) => {
         isDragging = true;
-        startX = e.clientX || e.touches[0].clientX;
+        startX = e.clientX ?? (e.touches && e.touches[0]?.clientX) ?? 0;
         card.style.cursor = 'grabbing';
         card.style.transition = 'none';
+        if (e.pointerId !== undefined && card.setPointerCapture) {
+          try { card.setPointerCapture(e.pointerId); } catch (_) {}
+        }
       };
 
       const onMove = (e) => {
         if (!isDragging) return;
-        const x = (e.clientX || (e.touches && e.touches[0].clientX)) - startX;
-        curX = x;
-        const rot = (x / 200) * 15;
-        card.style.transform = `translate(${x}px, 0px) rotate(${rot}deg)`;
-        card.style.borderColor = Math.abs(x) > 40 ? 'var(--accent-primary)' : '#292929';
+        curX = (e.clientX ?? (e.touches && e.touches[0]?.clientX) ?? startX) - startX;
+        if (!rafId) {
+          rafId = requestAnimationFrame(() => {
+            const rot = (curX / 200) * 15;
+            card.style.transform = `translate3d(${curX}px, 0px, 0) rotate(${rot.toFixed(2)}deg)`;
+            card.style.borderColor = Math.abs(curX) > 40 ? 'var(--accent-primary)' : '#292929';
+            rafId = null;
+          });
+        }
       };
 
       const onEnd = () => {
         if (!isDragging) return;
         isDragging = false;
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
         card.style.cursor = 'grab';
         card.style.transition = 'transform 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275), border-color 0.3s ease';
-        card.style.transform = 'translate(0px, 0px) rotate(0deg)';
+        card.style.transform = 'translate3d(0px, 0px, 0) rotate(0deg)';
         card.style.borderColor = '#292929';
       };
 
-      card.addEventListener('mousedown', onStart);
-      window.addEventListener('mousemove', onMove);
-      window.addEventListener('mouseup', onEnd);
+      card.addEventListener('pointerdown', onStart, { passive: true });
+      window.addEventListener('pointermove', onMove, { passive: true });
+      window.addEventListener('pointerup', onEnd, { passive: true });
+      window.addEventListener('pointercancel', onEnd, { passive: true });
 
       container.innerHTML = '';
       container.appendChild(card);
 
       return {
         restart: () => {
-          card.style.transform = 'translate(0px, 0px) rotate(0deg)';
+          card.style.transform = 'translate3d(0px, 0px, 0) rotate(0deg)';
         },
         destroy: () => {
-          window.removeEventListener('mousemove', onMove);
-          window.removeEventListener('mouseup', onEnd);
+          if (rafId) cancelAnimationFrame(rafId);
+          card.removeEventListener('pointerdown', onStart);
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onEnd);
+          window.removeEventListener('pointercancel', onEnd);
         }
       };
     },

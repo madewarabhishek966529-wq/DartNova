@@ -208,9 +208,12 @@ export function setupPreview(workspaceEl, store) {
       if (typeof IntersectionObserver !== 'undefined') {
         galleryObserver = new IntersectionObserver((entries) => {
           for (const entry of entries) {
+            const cardEl = entry.target.closest('.gallery-card');
             if (entry.isIntersecting) {
+              cardEl?.classList.remove('dn-offscreen');
               mountGalleryCard(entry.target);
             } else {
+              cardEl?.classList.add('dn-offscreen');
               unmountGalleryCard(entry.target);
             }
           }

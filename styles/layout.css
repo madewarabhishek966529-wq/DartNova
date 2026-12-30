@@ -96,7 +96,7 @@
   font-size: var(--text-xs);
   color: var(--text-secondary);
   cursor: pointer;
-  transition: all var(--duration-fast) ease;
+  transition: transform var(--duration-fast) ease, background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, color var(--duration-fast) ease, opacity var(--duration-fast) ease;
 }
 
 .header-search-btn:hover {
@@ -402,7 +402,7 @@
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
   border-radius: var(--radius-sm);
-  transition: all var(--duration-fast) ease;
+  transition: transform var(--duration-fast) ease, background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, color var(--duration-fast) ease, opacity var(--duration-fast) ease;
   text-decoration: none;
   cursor: pointer;
   position: relative;
@@ -454,7 +454,7 @@
   color: var(--text-secondary);
   border: 1px solid var(--border-default);
   background: var(--surface-main);
-  transition: all var(--duration-fast) ease;
+  transition: transform var(--duration-fast) ease, background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, color var(--duration-fast) ease, opacity var(--duration-fast) ease;
 }
 
 .btn-icon:hover {
@@ -607,7 +607,7 @@
   padding: 0.65rem 0.9rem;
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all var(--duration-fast) ease;
+  transition: transform var(--duration-fast) ease, background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, color var(--duration-fast) ease, opacity var(--duration-fast) ease;
   border: 1px solid transparent;
 }
 

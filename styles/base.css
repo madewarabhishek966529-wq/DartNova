@@ -82,7 +82,7 @@ p {
 a {
   color: inherit;
   text-decoration: none;
-  transition: all var(--duration-fast) ease;
+  transition: color var(--duration-fast) ease, opacity var(--duration-fast) ease;
 }
 
 button, input, select, textarea {
@@ -144,6 +144,15 @@ kbd {
 :focus-visible {
   outline: 2px solid var(--accent-primary);
   outline-offset: 2px;
+}
+
+/* Pause animations inside hidden views, off-screen cards, and background browser tabs */
+.view-hidden,
+.view-hidden *,
+.dn-offscreen,
+.dn-offscreen *,
+body.tab-hidden * {
+  animation-play-state: paused !important;
 }
 
 /* Accessibility & Reduced Motion */
