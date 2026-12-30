@@ -11,6 +11,7 @@ import {
   cleanOAuthCallbackUrl,
   getUserDisplay,
   signInWithOAuth,
+  signInWithEmail,
   signOut,
   initAuth,
   requireAuthOrPrompt,
@@ -20,43 +21,6 @@ import {
   clearProtectedCodeCache
 } from '../src/utils/auth.js';
 import { store } from '../src/state.js';
-
-function createMockSupabase(initialUser = null, token = 'valid-token-123') {
-  let authCallback = null;
-  const unsubscribe = vi.fn();
-
-  return {
-    auth: {
-      signInWithOAuth: vi.fn(async () => ({ data: {}, error: null })),
-      signOut: vi.fn(async () => ({ error: null })),
-      setSession: vi.fn(async () => ({ data: {}, error: null })),
-      updateUser: vi.fn(async () => ({ data: {}, error: null })),
-      refreshSession: vi.fn(async () => ({
-        data: { session: { access_token: 'refreshed-token-456', user: initialUser } },
-        error: null
-      })),
-      getSession: vi.fn(async () => ({
-        data: { session: initialUser ? { access_token: token, user: initialUser } : null },
-        error: null
-      })),
-      onAuthStateChange: vi.fn((cb) => {
-        authCallback = cb;
-        return { data: { subscription: { unsubscribe } } };
-      })
-    },
-    from: vi.fn(() => ({
-      select: () => ({
-        eq: () => ({
-          order: () => ({ limit: async () => ({ data: [], error: { code: 'PGRST205' } }) }),
-          then: (res) => res({ data: [], error: { code: 'PGRST205' } })
-        })
-      }),
-      upsert: async () => ({ error: { code: 'PGRST205' } })
-    })),
-    _emit: (event, user) => authCallback?.(event, user ? { access_token: token, user } : null),
-    _unsubscribe: unsubscribe
-  };
-}
 
 describe('Auth Validation Unit Tests', () => {
   it('validates full name, email, and strong passwords', () => {
@@ -102,7 +66,7 @@ describe('Auth Validation Unit Tests', () => {
   });
 });
 
-describe('Auth State, PKCE Redirect & Session Renewal Unit Tests', () => {
+describe('Server-Backed Auth State, PKCE Redirect & HttpOnly Session Unit Tests', () => {
   beforeEach(() => {
     sessionStorage.clear();
     clearProtectedCodeCache();
@@ -118,16 +82,14 @@ describe('Auth State, PKCE Redirect & Session Renewal Unit Tests', () => {
     });
   });
 
-  it('supports Google OAuth and rejects unsupported providers', async () => {
-    const mock = createMockSupabase();
-    expect((await signInWithOAuth('facebook', mock)).ok).toBe(false);
-    expect((await signInWithOAuth('google', null)).ok).toBe(false);
+  it('initiates Google OAuth via server-side /api/auth/oauth/google and rejects unsupported providers', async () => {
+    const navigate = vi.fn();
+    expect((await signInWithOAuth('facebook', { navigate })).ok).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
 
-    const res = await signInWithOAuth('google', mock);
+    const res = await signInWithOAuth('google', { navigate });
     expect(res.ok).toBe(true);
-    expect(mock.auth.signInWithOAuth).toHaveBeenCalledWith(
-      expect.objectContaining({ provider: 'google' })
-    );
+    expect(navigate).toHaveBeenCalledWith('/api/auth/oauth/google');
   });
 
   it('gates protected actions, preserves componentId + intended action, and allows authenticated users', () => {
@@ -145,77 +107,97 @@ describe('Auth State, PKCE Redirect & Session Renewal Unit Tests', () => {
     expect(pending.action).toBe('copy-code');
     expect(pending.codeTab).toBe('full');
 
-    store.setState({ user: { id: 'u1', email: 'dev@dartnova.dev' }, authModalOpen: false });
+    store.setState({ user: { id: 'u1', email: 'dev@dartnova.dev', role: 'user' }, authModalOpen: false });
     expect(requireAuthOrPrompt(store, { componentId: 'cursor-card', action: 'copy-code' })).toBe(true);
     clearPendingAuthAction();
     expect(getPendingAuthAction()).toBeNull();
   });
 
-  it('strips OAuth PKCE query params while keeping DartNova hash routes intact', () => {
+  it('strips OAuth & auth_error query params while keeping DartNova hash routes intact', () => {
     const replaceState = vi.fn();
     const fakeWin = {
-      location: { href: 'http://localhost:3000/?code=pkce-xyz&keep=1#playground/cursor-card' },
+      location: { href: 'http://localhost:3000/?code=pkce-xyz&auth_error=denied&keep=1#playground/cursor-card' },
       history: { replaceState }
     };
     cleanOAuthCallbackUrl(fakeWin);
     expect(replaceState).toHaveBeenCalledWith({}, '', '/?keep=1#playground/cursor-card');
   });
 
-  it('sanitizes avatar URLs and rejects javascript: URIs', () => {
+  it('sanitizes avatar URLs, preserves server-verified role, and rejects javascript: URIs', () => {
     const safe = getUserDisplay({
       id: 'u1',
       email: 'ada@dartnova.dev',
-      created_at: '2026-10-01T00:00:00Z',
-      email_confirmed_at: '2026-10-01T00:05:00Z',
-      user_metadata: { full_name: 'Ada', avatar_url: 'https://lh3.googleusercontent.com/a/123' }
+      fullName: 'Ada',
+      avatarUrl: 'https://lh3.googleusercontent.com/a/123',
+      createdAt: '2026-10-01T00:00:00Z',
+      emailVerified: true,
+      role: 'admin'
     });
     expect(safe.avatarUrl).toBe('https://lh3.googleusercontent.com/a/123');
     expect(safe.emailVerified).toBe(true);
+    expect(safe.role).toBe('admin');
 
     const bad = getUserDisplay({
       id: 'u2',
       email: 'bad@dartnova.dev',
-      user_metadata: { avatar_url: 'javascript:alert(1)' }
+      avatarUrl: 'javascript:alert(1)'
     });
     expect(bad.avatarUrl).toBe('');
+    expect(bad.role).toBe('user');
   });
 
-  it('automatically refreshes expired session token once on HTTP 401 when fetching protected code', async () => {
-    const user = { id: 'u-renew', email: 'dev@dartnova.dev' };
-    const mock = createMockSupabase(user, 'expired-token');
-    let calls = 0;
-    const fakeFetch = vi.fn(async (_url, opts) => {
-      calls++;
-      if (opts.headers.Authorization === 'Bearer expired-token') {
-        return { ok: false, status: 401, json: async () => ({ code: 'INVALID_SESSION', error: 'Expired' }) };
+  it('uses same-origin HttpOnly cookies for login, protected code fetch, and immediate logout wipe', async () => {
+    const fakeFetch = vi.fn(async (url, opts) => {
+      if (url === '/api/auth/login') {
+        expect(opts.credentials).toBe('same-origin');
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ user: { id: 'u-1', email: 'dev@dartnova.dev', role: 'user' } })
+        };
       }
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({ id: 'pop-button', usageSnippet: 'NovaPopButton()', standaloneApp: 'void main() {}' })
-      };
+      if (url === '/api/components/pop-button/code') {
+        expect(opts.credentials).toBe('same-origin');
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: 'pop-button', usageSnippet: 'NovaPopButton()', standaloneApp: 'void main() {}' })
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, favorites: [], recent: [] }) };
     });
 
-    const result = await fetchProtectedComponentCode('pop-button', {}, { client: mock, fetchImpl: fakeFetch });
-    expect(calls).toBe(2);
-    expect(mock.auth.refreshSession).toHaveBeenCalledTimes(1);
-    expect(result.ok).toBe(true);
-    expect(result.data.usageSnippet).toBe('NovaPopButton()');
+    const loginRes = await signInWithEmail(
+      { email: 'dev@dartnova.dev', password: 'StrongPass1' },
+      { store, fetchImpl: fakeFetch }
+    );
+    expect(loginRes.ok).toBe(true);
+    expect(store.getState().user.id).toBe('u-1');
 
-    // Logout must wipe in-memory cache immediately
-    await signOut(store, mock);
+    const codeRes = await fetchProtectedComponentCode('pop-button', {}, { fetchImpl: fakeFetch, userId: 'u-1' });
+    expect(codeRes.ok).toBe(true);
+    expect(codeRes.data.usageSnippet).toBe('NovaPopButton()');
+
+    await signOut(store, { fetchImpl: fakeFetch });
     expect(store.getState().user).toBeNull();
   });
 
-  it('opens reset-password modal automatically on PASSWORD_RECOVERY event', async () => {
-    const user = { id: 'u-rec', email: 'reset@dartnova.dev' };
-    const mock = createMockSupabase(null);
-    const cleanup = initAuth(store, { client: mock });
-    await Promise.resolve();
+  it('restores HttpOnly session via /api/auth/session and handles implicit recovery links safely', async () => {
+    const user = { id: 'u-sess', email: 'sess@dartnova.dev', role: 'moderator' };
+    const fakeFetch = vi.fn(async (url) => {
+      if (url === '/api/auth/session') {
+        return { ok: true, status: 200, json: async () => ({ authenticated: true, user }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ favorites: [], recent: [] }) };
+    });
 
-    mock._emit('PASSWORD_RECOVERY', user);
-    expect(store.getState().authModalOpen).toBe(true);
-    expect(store.getState().authModalMode).toBe('reset-password');
+    const onAuthenticated = vi.fn();
+    const cleanup = initAuth(store, { onAuthenticated, fetchImpl: fakeFetch });
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(store.getState().user.id).toBe('u-sess');
+    expect(store.getState().user.role).toBe('moderator');
+    expect(onAuthenticated).toHaveBeenCalledWith(user);
     cleanup();
   });
 });

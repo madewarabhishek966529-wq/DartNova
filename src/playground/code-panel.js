@@ -63,7 +63,7 @@ export function setupCodePanel(codePanelEl, store, deps = {}) {
     codeError = null;
     render();
 
-    const res = await fetchProtectedComponentCode(comp.id, mergedProps, deps);
+    const res = await fetchProtectedComponentCode(comp.id, mergedProps, { ...deps, userId: user.id });
     if (reqId !== fetchSeq) return null;
 
     loadingCode = false;
@@ -86,7 +86,7 @@ export function setupCodePanel(codePanelEl, store, deps = {}) {
     };
     codeError = null;
 
-    const updatedRecents = recordRecentComponent(comp.id, user, deps.client);
+    const updatedRecents = recordRecentComponent(comp.id, user, deps.fetchImpl);
     store.setState({ recentComponents: updatedRecents });
     render();
     return loadedCode;

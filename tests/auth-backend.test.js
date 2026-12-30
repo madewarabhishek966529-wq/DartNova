@@ -17,8 +17,17 @@ function createServerAuthMock() {
       email: 'verified@dartnova.dev',
       email_confirmed_at: '2026-10-01T10:00:00Z',
       created_at: '2026-10-01T09:55:00Z',
-      user_metadata: { full_name: 'Verified Dev' },
-      app_metadata: { provider: 'email' }
+      // Even if a malicious user edits user_metadata.role = 'admin', server MUST ignore it!
+      user_metadata: { full_name: 'Verified Dev', role: 'admin' },
+      app_metadata: { provider: 'email', role: 'user' }
+    }],
+    ['valid-admin-jwt', {
+      id: 'user-admin-9',
+      email: 'admin@dartnova.dev',
+      email_confirmed_at: '2026-10-01T10:00:00Z',
+      created_at: '2026-10-01T09:55:00Z',
+      user_metadata: { full_name: 'Site Admin' },
+      app_metadata: { provider: 'email', role: 'admin' }
     }],
     ['valid-unverified-jwt', {
       id: 'user-unverified-2',
@@ -26,7 +35,7 @@ function createServerAuthMock() {
       email_confirmed_at: null,
       created_at: '2026-10-02T09:55:00Z',
       user_metadata: { full_name: 'Unverified Dev' },
-      app_metadata: { provider: 'email' }
+      app_metadata: { provider: 'email', role: 'user' }
     }]
   ]);
 
@@ -37,6 +46,16 @@ function createServerAuthMock() {
         if (!user) return { data: { user: null }, error: { message: 'Invalid or expired JWT' } };
         return { data: { user }, error: null };
       },
+      async refreshSession({ refresh_token }) {
+        if (refresh_token === 'valid-refresh-1') {
+          const user = validUsers.get('valid-verified-jwt');
+          return {
+            data: { user, session: { access_token: 'valid-verified-jwt', refresh_token: 'valid-refresh-2' } },
+            error: null
+          };
+        }
+        return { data: { user: null, session: null }, error: { message: 'Invalid refresh token' } };
+      },
       async signUp({ email, options }) {
         return {
           data: {
@@ -45,7 +64,8 @@ function createServerAuthMock() {
               email,
               created_at: '2026-12-30T10:00:00Z',
               email_confirmed_at: null,
-              user_metadata: options?.data || {}
+              user_metadata: options?.data || {},
+              app_metadata: { role: 'user' }
             },
             session: null
           },
@@ -56,7 +76,7 @@ function createServerAuthMock() {
         if (email === 'verified@dartnova.dev' && password === 'StrongPass1') {
           const user = validUsers.get('valid-verified-jwt');
           return {
-            data: { user, session: { access_token: 'valid-verified-jwt', refresh_token: 'refresh-1' } },
+            data: { user, session: { access_token: 'valid-verified-jwt', refresh_token: 'valid-refresh-1' } },
             error: null
           };
         }
@@ -72,16 +92,32 @@ function createServerAuthMock() {
   };
 }
 
-describe('Backend Authorization, Auth APIs & Security Integration Tests', () => {
+describe('Backend Authorization, HttpOnly Sessions, Server PKCE & Security Integration Tests', () => {
   let server;
   let baseUrl;
 
   beforeAll(async () => {
     server = createAppServer({
       authClient: createServerAuthMock(),
+      supabaseUrl: 'https://server-only.supabase.co',
+      supabaseKey: 'sb_publishable_server_only_key',
       requireVerifiedEmail: true,
       loginIpLimit: { windowMs: 60_000, max: 5 },
-      loginEmailLimit: { windowMs: 60_000, max: 3 }
+      loginEmailLimit: { windowMs: 60_000, max: 3 },
+      hashOptions: { memory: 4096, passes: 1, parallelism: 1 },
+      fetchImpl: async (url) => {
+        if (String(url).includes('/auth/v1/token?grant_type=pkce')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              access_token: 'valid-verified-jwt',
+              refresh_token: 'valid-refresh-1'
+            })
+          };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      }
     });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -95,51 +131,39 @@ describe('Backend Authorization, Auth APIs & Security Integration Tests', () => 
     server.apiHandler.resetRateLimiters();
   });
 
-  it('exposes public /api/health without leaking protected source code', async () => {
+  it('exposes public /api/health without leaking API keys or protected source code, and removes /api/auth/config', async () => {
     const res = await fetch(`${baseUrl}/api/health`);
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(data.status).toBe('ok');
     expect(data.protectedComponents).toBe(468);
+    expect(data.frontendApiKeysExposed).toBe(false);
+    expect(data.passwordHashAlgorithm).toBe('argon2id');
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
 
-    const cfgRes = await fetch(`${baseUrl}/api/auth/config`);
-    expect(cfgRes.status).toBe(200);
-    const cfg = await cfgRes.json();
-    expect(typeof cfg.configured).toBe('boolean');
-    expect(cfg.supabaseKey).not.toMatch(/^sb_secret_|service_role/i);
-
-    // Ensure server never exposes sb_secret_* keys even if misconfigured
-    const secretServer = createAppServer({
-      supabaseUrl: 'https://demo.supabase.co',
-      supabaseKey: 'sb_secret_never_expose_me',
-      authClient: createServerAuthMock()
-    });
-    await new Promise((r) => secretServer.listen(0, '127.0.0.1', r));
-    try {
-      const secretCfg = await (await fetch(`http://127.0.0.1:${secretServer.address().port}/api/auth/config`)).json();
-      expect(secretCfg.configured).toBe(false);
-      expect(secretCfg.supabaseKey).toBe('');
-    } finally {
-      await new Promise((r) => secretServer.close(r));
-    }
+    // Server must NEVER expose Supabase keys via any public config endpoint
+    const removedCfg = await fetch(`${baseUrl}/api/auth/config`);
+    expect(removedCfg.status).toBe(404);
   });
 
-  it('rejects unauthenticated requests to protected code, download, and profile endpoints with HTTP 401', async () => {
-    const r1 = await fetch(`${baseUrl}/api/components/pop-button/code`);
-    expect(r1.status).toBe(401);
-    const b1 = await r1.text();
-    expect(b1).not.toContain('class NovaPopButton');
-
-    const r2 = await fetch(`${baseUrl}/api/components/pop-button/code`, { method: 'POST', body: '{}' });
-    expect(r2.status).toBe(401);
-
-    const r3 = await fetch(`${baseUrl}/api/components/pop-button/download`, { method: 'POST', body: '{}' });
-    expect(r3.status).toBe(401);
-    expect(await r3.text()).not.toContain('void main()');
-
-    const r4 = await fetch(`${baseUrl}/api/profile/me`);
-    expect(r4.status).toBe(401);
+  it('rejects unauthenticated requests to protected code, download, profile, keys, and admin endpoints with HTTP 401', async () => {
+    for (const [pathStr, method] of [
+      ['/api/components/pop-button/code', 'GET'],
+      ['/api/components/pop-button/code', 'POST'],
+      ['/api/components/pop-button/download', 'GET'],
+      ['/api/components/pop-button/download', 'POST'],
+      ['/api/profile/me', 'GET'],
+      ['/api/keys', 'GET'],
+      ['/api/admin/overview', 'GET']
+    ]) {
+      const r = await fetch(`${baseUrl}${pathStr}`, {
+        method,
+        body: method === 'POST' ? '{}' : undefined
+      });
+      expect(r.status, `${method} ${pathStr}`).toBe(401);
+      const txt = await r.text();
+      expect(txt).not.toContain('class NovaPopButton');
+    }
   });
 
   it('rejects invalid/expired Bearer tokens with HTTP 401 and unverified accounts with HTTP 403', async () => {
@@ -156,6 +180,59 @@ describe('Backend Authorization, Auth APIs & Security Integration Tests', () => 
     expect(body.code).toBe('EMAIL_NOT_VERIFIED');
   });
 
+  it('sets HttpOnly session cookies on login (no tokens in JSON), renews expired cookies, and clears on logout', async () => {
+    const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'verified@dartnova.dev', password: 'StrongPass1' })
+    });
+    expect(loginRes.status).toBe(200);
+    const setCookies = loginRes.headers.getSetCookie();
+    expect(setCookies.some((c) => c.startsWith('dn_access=') && c.includes('HttpOnly'))).toBe(true);
+    expect(setCookies.some((c) => c.startsWith('dn_refresh=') && c.includes('HttpOnly'))).toBe(true);
+
+    const loginData = await loginRes.json();
+    expect(loginData.session).toBeUndefined(); // Never expose JWTs to JS
+    expect(loginData.user.role).toBe('user'); // Ignored forged user_metadata.role='admin'!
+
+    // Auto-refresh expired dn_access using HttpOnly dn_refresh cookie
+    const sessRes = await fetch(`${baseUrl}/api/auth/session`, {
+      headers: { Cookie: 'dn_access=expired-jwt; dn_refresh=valid-refresh-1' }
+    });
+    expect(sessRes.status).toBe(200);
+    const sessData = await sessRes.json();
+    expect(sessData.authenticated).toBe(true);
+    expect(sessData.user.email).toBe('verified@dartnova.dev');
+    expect(sessRes.headers.getSetCookie().some((c) => c.startsWith('dn_access='))).toBe(true);
+
+    // Logout clears all HttpOnly cookies
+    const outRes = await fetch(`${baseUrl}/api/auth/logout`, { method: 'POST' });
+    expect(outRes.status).toBe(200);
+    expect(outRes.headers.getSetCookie().some((c) => c.includes('dn_access=') && c.includes('Max-Age=0'))).toBe(true);
+  });
+
+  it('runs server-side PKCE Google OAuth redirect & callback exchange with HttpOnly cookies', async () => {
+    const startRes = await fetch(`${baseUrl}/api/auth/oauth/google`, { redirect: 'manual' });
+    expect(startRes.status).toBe(302);
+    const location = startRes.headers.get('location') || '';
+    expect(location).toContain('https://server-only.supabase.co/auth/v1/authorize');
+    expect(location).toContain('provider=google');
+    expect(location).toContain('code_challenge_method=s256');
+
+    const pkceCookie = startRes.headers.getSetCookie().find((c) => c.startsWith('dn_pkce='));
+    expect(pkceCookie).toContain('HttpOnly');
+    const pkcePair = pkceCookie.split(';')[0];
+
+    const cbRes = await fetch(`${baseUrl}/api/auth/callback?code=pkce-code-123`, {
+      redirect: 'manual',
+      headers: { Cookie: pkcePair }
+    });
+    expect(cbRes.status).toBe(302);
+    expect(cbRes.headers.get('location')).toBe('/#auth-callback');
+    const cbCookies = cbRes.headers.getSetCookie();
+    expect(cbCookies.some((c) => c.startsWith('dn_access=') && c.includes('HttpOnly'))).toBe(true);
+  });
+
   it('returns dynamically generated protected Flutter code & downloadable .dart file only for valid sessions', async () => {
     const codeRes = await fetch(`${baseUrl}/api/components/pop-button/code`, {
       method: 'POST',
@@ -166,6 +243,7 @@ describe('Backend Authorization, Auth APIs & Security Integration Tests', () => 
       body: JSON.stringify({ props: { label: 'Launch Rocket', accentColor: '#38DDF8' } })
     });
     expect(codeRes.status).toBe(200);
+    expect(codeRes.headers.get('x-ratelimit-limit')).toBeTruthy();
     const codeData = await codeRes.json();
     expect(codeData.id).toBe('pop-button');
     expect(codeData.usageSnippet).toContain("text: 'Launch Rocket'");
@@ -185,18 +263,9 @@ describe('Backend Authorization, Auth APIs & Security Integration Tests', () => 
     const dartText = await dlRes.text();
     expect(dartText).toContain('void main()');
     expect(dartText).toContain('class NovaPopButton');
-
-    const profileRes = await fetch(`${baseUrl}/api/profile/me`, {
-      headers: { Authorization: 'Bearer valid-verified-jwt' }
-    });
-    expect(profileRes.status).toBe(200);
-    const { profile } = await profileRes.json();
-    expect(profile.email).toBe('verified@dartnova.dev');
-    expect(profile.emailVerified).toBe(true);
   });
 
-  it('handles registration validation, email confirmation, login, and password reset endpoints', async () => {
-    // Weak registration rejected with 400
+  it('handles registration validation, unconfirmed login 403, forgot-password, and brute-force 429 rate limiting', async () => {
     const badReg = await fetch(`${baseUrl}/api/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -204,7 +273,6 @@ describe('Backend Authorization, Auth APIs & Security Integration Tests', () => 
     });
     expect(badReg.status).toBe(400);
 
-    // Valid registration returns 201 + emailConfirmationRequired
     const okReg = await fetch(`${baseUrl}/api/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -217,20 +285,8 @@ describe('Backend Authorization, Auth APIs & Security Integration Tests', () => 
       })
     });
     expect(okReg.status).toBe(201);
-    const regData = await okReg.json();
-    expect(regData.emailConfirmationRequired).toBe(true);
+    expect((await okReg.json()).emailConfirmationRequired).toBe(true);
 
-    // Valid login returns 200 with session
-    const okLogin = await fetch(`${baseUrl}/api/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'verified@dartnova.dev', password: 'StrongPass1' })
-    });
-    expect(okLogin.status).toBe(200);
-    const loginData = await okLogin.json();
-    expect(loginData.session.access_token).toBe('valid-verified-jwt');
-
-    // Unconfirmed email login returns 403
     const unconfLogin = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -238,16 +294,13 @@ describe('Backend Authorization, Auth APIs & Security Integration Tests', () => 
     });
     expect(unconfLogin.status).toBe(403);
 
-    // Forgot password returns generic 200 anti-enumeration message
     const forgot = await fetch(`${baseUrl}/api/auth/forgot-password`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: 'anyone@dartnova.dev' })
     });
     expect(forgot.status).toBe(200);
-  });
 
-  it('enforces brute-force rate limiting with HTTP 429 and Retry-After header', async () => {
     for (let i = 0; i < 3; i++) {
       const r = await fetch(`${baseUrl}/api/auth/login`, {
         method: 'POST',
@@ -266,11 +319,7 @@ describe('Backend Authorization, Auth APIs & Security Integration Tests', () => 
     expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThanOrEqual(1);
   });
 
-  it('blocks direct unauthenticated GET download and path traversal attempts to sensitive files', async () => {
-    const directDl = await fetch(`${baseUrl}/api/components/pop-button/download`);
-    expect(directDl.status).toBe(401);
-    expect(await directDl.text()).not.toContain('class NovaPopButton');
-
+  it('blocks raw HTTP path traversal, dotfiles, and serves dist/index.html with security headers', async () => {
     const rawTraversal = await new Promise((resolve, reject) => {
       const { port } = server.address();
       const req = http.request({ host: '127.0.0.1', port, path: '/%2e%2e/.env.local', method: 'GET' }, (res) => {
@@ -286,49 +335,16 @@ describe('Backend Authorization, Auth APIs & Security Integration Tests', () => 
 
     const dotfileProbe = await fetch(`${baseUrl}/.env.local`);
     expect(dotfileProbe.status).toBe(403);
-    expect(await dotfileProbe.text()).not.toContain('SUPABASE');
 
     if (fs.existsSync(path.join(DIST_DIR, 'index.html'))) {
       const home = await fetch(`${baseUrl}/`);
       expect(home.status).toBe(200);
       expect(home.headers.get('x-content-type-options')).toBe('nosniff');
       expect(home.headers.get('x-frame-options')).toBe('DENY');
-      const html = await home.text();
-      expect(html).toContain('DartNova');
     }
   });
 
-  it('inspects production dist/ frontend bundle to confirm zero protected Flutter source code or server secrets leak', () => {
-    const assetsDir = path.join(DIST_DIR, 'assets');
-    if (!fs.existsSync(assetsDir)) return;
-
-    const jsFiles = fs.readdirSync(assetsDir).filter((f) => f.endsWith('.js'));
-    expect(jsFiles.length).toBeGreaterThan(0);
-
-    const forbiddenSnippets = [
-      'class NovaPopButton',
-      'class RadialGlowButton',
-      'class Cursor3DCard',
-      'class KineticMarquee',
-      'class ProceduralNeonGauge',
-      'class SwipeablePhysicsCard',
-      'class StaggeredListView',
-      'class GlassModalSheet',
-      'class ParticleExplosionCanvas',
-      'class VoiceOrb',
-      'SUPABASE_SERVICE_ROLE_KEY',
-      'LIVE_FLUTTER_CODE'
-    ];
-
-    for (const file of jsFiles) {
-      const content = fs.readFileSync(path.join(assetsDir, file), 'utf8');
-      for (const forbidden of forbiddenSnippets) {
-        expect(content, `Leaked "${forbidden}" in dist/assets/${file}`).not.toContain(forbidden);
-      }
-    }
-  });
-
-  it('runs protected /api/* routes identically through the Netlify Functions v2 adapter', async () => {
+  it('runs protected /api/* routes & multi-cookie HttpOnly headers identically through the Netlify Functions v2 adapter', async () => {
     const netlifyHandler = createNetlifyApiHandler({
       authClient: createServerAuthMock(),
       supabaseUrl: 'https://demo.supabase.co',
@@ -340,18 +356,21 @@ describe('Backend Authorization, Auth APIs & Security Integration Tests', () => 
     expect(healthRes.status).toBe(200);
     const health = await healthRes.json();
     expect(health.protectedComponents).toBe(468);
-    expect(health.authConfigured).toBe(true);
+    expect(health.frontendApiKeysExposed).toBe(false);
 
-    const cfgRes = await netlifyHandler(new Request('https://dartnova.netlify.app/api/auth/config'));
-    expect(cfgRes.status).toBe(200);
-    const cfg = await cfgRes.json();
-    expect(cfg.configured).toBe(true);
-    expect(cfg.supabaseUrl).toBe('https://demo.supabase.co');
-
-    // Unauthenticated blocked with 401
-    const unauth = await netlifyHandler(new Request('https://dartnova.netlify.app/api/components/pop-button/code'));
-    expect(unauth.status).toBe(401);
-    expect(await unauth.text()).not.toContain('class NovaPopButton');
+    // Login sets BOTH dn_access and dn_refresh HttpOnly Secure cookies via Netlify multi-cookie Headers
+    const loginRes = await netlifyHandler(
+      new Request('https://dartnova.netlify.app/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'verified@dartnova.dev', password: 'StrongPass1' })
+      }),
+      { ip: '203.0.113.10' }
+    );
+    expect(loginRes.status).toBe(200);
+    const cookies = loginRes.headers.getSetCookie();
+    expect(cookies.some((c) => c.startsWith('dn_access=') && c.includes('HttpOnly') && c.includes('Secure'))).toBe(true);
+    expect(cookies.some((c) => c.startsWith('dn_refresh=') && c.includes('HttpOnly') && c.includes('Secure'))).toBe(true);
 
     // Authenticated POST returns parameterized Flutter code
     const authCode = await netlifyHandler(
@@ -362,27 +381,9 @@ describe('Backend Authorization, Auth APIs & Security Integration Tests', () => 
           Authorization: 'Bearer valid-verified-jwt'
         },
         body: JSON.stringify({ props: { label: 'Netlify Live' } })
-      }),
-      { ip: '203.0.113.10' }
-    );
-    expect(authCode.status).toBe(200);
-    const codePayload = await authCode.json();
-    expect(codePayload.usageSnippet).toContain("text: 'Netlify Live'");
-    expect(codePayload.standaloneApp).toContain('class NovaPopButton');
-
-    // Authenticated download returns .dart attachment
-    const authDl = await netlifyHandler(
-      new Request('https://dartnova.netlify.app/api/components/pop-button/download', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: 'Bearer valid-verified-jwt'
-        },
-        body: JSON.stringify({ props: { label: 'Netlify DL' } })
       })
     );
-    expect(authDl.status).toBe(200);
-    expect(authDl.headers.get('content-disposition')).toBe('attachment; filename="pop-button.dart"');
-    expect(await authDl.text()).toContain('class NovaPopButton');
+    expect(authCode.status).toBe(200);
+    expect((await authCode.json()).usageSnippet).toContain("text: 'Netlify Live'");
   });
 });

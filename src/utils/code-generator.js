@@ -60,7 +60,13 @@ export function generateDynamicSnippet(comp, props = {}) {
       const durationRegex = new RegExp(`(${propName}\\s*:\\s*)(?:const\\s+)?Duration\\([^)]+\\)`, 'g');
       snippet = snippet.replace(durationRegex, (_, prefix) => `${prefix}${dartDuration}`);
     } else if (ctrl.type === 'text') {
-      const escaped = String(val).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+      // Escape backslash, single quote, control chars, and `$` (stops Dart `${...}` interpolation injection)
+      const escaped = String(val)
+        .replace(/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '')
+        .slice(0, 120)
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/\$/g, '\\$');
       const exactRegex = new RegExp(`(${propName}\\s*:\\s*)'(?:\\\\.|[^'])*'`, 'g');
       if (exactRegex.test(snippet)) {
         snippet = snippet.replace(exactRegex, (_, prefix) => `${prefix}'${escaped}'`);

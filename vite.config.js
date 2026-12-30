@@ -3,14 +3,15 @@ import { createApiHandler } from './server/api-handler.js';
 
 function dartNovaApiPlugin(env) {
   const apiHandler = createApiHandler({
-    supabaseUrl: env.VITE_SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL || env.SUPABASE_URL,
+    supabaseUrl: env.SUPABASE_URL || env.VITE_SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL,
     supabaseKey:
+      env.SUPABASE_PUBLISHABLE_KEY ||
       env.VITE_SUPABASE_PUBLISHABLE_KEY ||
       env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-      env.SUPABASE_PUBLISHABLE_KEY ||
+      env.SUPABASE_ANON_KEY ||
       env.VITE_SUPABASE_ANON_KEY ||
-      env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-      env.SUPABASE_ANON_KEY,
+      env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    adminEmails: env.ADMIN_EMAILS || '',
     requireVerifiedEmail: env.REQUIRE_VERIFIED_EMAIL === 'true'
   });
 
@@ -41,7 +42,6 @@ export default defineConfig(({ mode }) => {
   return {
     root: './',
     base: './',
-    envPrefix: ['VITE_', 'NEXT_PUBLIC_'],
     plugins: [dartNovaApiPlugin(env)],
     server: {
       port: 3000,
@@ -59,9 +59,6 @@ export default defineConfig(({ mode }) => {
           manualChunks: (id) => {
             if (id.includes('src/registry')) {
               return 'catalog-registry';
-            }
-            if (id.includes('@supabase')) {
-              return 'supabase-auth';
             }
           }
         }

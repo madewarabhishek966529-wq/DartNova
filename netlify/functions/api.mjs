@@ -1,13 +1,38 @@
 /**
- * Netlify Functions v2 Adapter for DartNova Server-Side Auth & Protected Code API
- * Mounts server/api-handler.js at /api/* so protected Flutter source code stays server-side on Netlify.
+ * Netlify Functions v2 Adapter for DartNova Server-Side Auth, RBAC & Protected Code API
+ * Mounts server/api-handler.js at /api/* with multi-cookie Set-Cookie support & server-only env vars.
  */
 
 import { Readable } from 'node:stream';
 import { createApiHandler } from '../../server/api-handler.js';
 
+function readServerEnv(name) {
+  return globalThis.Netlify?.env?.get?.(name) || process.env[name] || '';
+}
+
 export function createNetlifyApiHandler(options = {}) {
-  const apiHandler = createApiHandler(options);
+  const resolvedOptions = {
+    supabaseUrl:
+      options.supabaseUrl ||
+      readServerEnv('SUPABASE_URL') ||
+      readServerEnv('VITE_SUPABASE_URL') ||
+      readServerEnv('NEXT_PUBLIC_SUPABASE_URL'),
+    supabaseKey:
+      options.supabaseKey ||
+      readServerEnv('SUPABASE_PUBLISHABLE_KEY') ||
+      readServerEnv('VITE_SUPABASE_PUBLISHABLE_KEY') ||
+      readServerEnv('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY') ||
+      readServerEnv('SUPABASE_ANON_KEY') ||
+      readServerEnv('VITE_SUPABASE_ANON_KEY'),
+    adminEmails: options.adminEmails ?? readServerEnv('ADMIN_EMAILS'),
+    requireVerifiedEmail:
+      options.requireVerifiedEmail !== undefined
+        ? options.requireVerifiedEmail
+        : readServerEnv('REQUIRE_VERIFIED_EMAIL') === 'true',
+    ...options
+  };
+
+  const apiHandler = createApiHandler(resolvedOptions);
 
   const handler = async (request, context = {}) => {
     const method = (request.method || 'GET').toUpperCase();
@@ -42,7 +67,7 @@ export function createNetlifyApiHandler(options = {}) {
     req.method = method;
     req.url = `${parsedUrl.pathname}${parsedUrl.search}`;
     req.headers = headers;
-    req.socket = { remoteAddress: clientIp };
+    req.socket = { remoteAddress: clientIp, encrypted: parsedUrl.protocol === 'https:' };
 
     const responseHeaders = new Headers();
     const chunks = [];
@@ -55,6 +80,13 @@ export function createNetlifyApiHandler(options = {}) {
     const res = {
       statusCode: 200,
       setHeader(name, value) {
+        if (Array.isArray(value)) {
+          responseHeaders.delete(name);
+          for (const item of value) {
+            responseHeaders.append(name, String(item));
+          }
+          return;
+        }
         responseHeaders.set(name, String(value));
       },
       getHeader(name) {

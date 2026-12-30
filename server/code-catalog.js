@@ -5,6 +5,7 @@
  */
 
 import { LIVE_FLUTTER_CODE, ROADMAP_METADATA } from './protected-catalog-data.js';
+import { sanitizeComponentProps } from './input-guard.js';
 import {
   toValidDartClassName,
   generateDynamicSnippet,
@@ -140,10 +141,7 @@ export function getProtectedComponentCode(id, customProps = {}) {
   const record = getProtectedComponentRecord(id);
   if (!record) return null;
 
-  const safeProps =
-    customProps && typeof customProps === 'object' && !Array.isArray(customProps)
-      ? customProps
-      : {};
+  const safeProps = sanitizeComponentProps(customProps);
 
   const usageSnippet = generateDynamicSnippet(record, safeProps);
   const standaloneApp = generateStandaloneFlutterApp(record, safeProps);

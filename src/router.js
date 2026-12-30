@@ -62,6 +62,9 @@ export function setupRouter(store) {
         });
       }
       store.setState({ currentView: 'profile' });
+    } else if (mainRoute === 'auth-callback') {
+      // Server-side OAuth PKCE callback completed; handlePostLoginRedirect restores target component
+      store.setState({ currentView: 'playground' });
     } else if (mainRoute === 'login' || mainRoute === 'register' || mainRoute === 'forgot-password' || mainRoute === 'reset-password') {
       openAuthModal(store, mainRoute);
     } else if (mainRoute === 'components' || mainRoute === 'featured-animations') {

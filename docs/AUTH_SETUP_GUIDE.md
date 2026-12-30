@@ -1,115 +1,72 @@
-# DartNova Authentication & Protected Code Setup Guide
+# DartNova Security, Authentication & RBAC Setup Guide
 
-This guide covers environment configuration, Supabase Dashboard setup (Google OAuth, email/password, password reset, database RLS), API endpoints, and local/production deployment for DartNova's progressive authentication system.
+This guide documents DartNova's server-only authentication, **zero-frontend-API-key** architecture, **Argon2id** hashing, **server-enforced RBAC**, **per-API-key rate limiting**, and **SQL/LLM/Dart injection defenses**.
 
-## 1. Architecture Overview
+## 1. Security Architecture Summary
 
-DartNova uses a **progressive authentication** model backed by **Supabase Auth (PKCE)** and a **server-side protected code API**:
-
-- **Public Frontend (`dist/`):** Contains only component metadata, interactive HTML/CSS motion visualizers, search/filters, `Parameters & API` reference tables, and public docs. Protected Flutter/Dart source code is **never** bundled into frontend JavaScript.
-- **Protected Backend (`server/`):** Mounted automatically in Vite Dev/Preview (`vite.config.js`) and in the standalone production Node server (`server/index.js`). Every protected source-code request validates the user's Supabase Bearer JWT via `supabase.auth.getUser(token)` before generating or serving Flutter/Dart code.
-
-| Endpoint | Method | Auth | Protection / Behavior |
-| :--- | :--- | :--- | :--- |
-| `/api/health` | `GET` | Public | Returns service status and protected component count (`468`). |
-| `/api/auth/register` | `POST` | Public | Server-side field validation + IP rate limit (`6 / 15m`), calls `supabase.auth.signUp`. |
-| `/api/auth/login` | `POST` | Public | Server-side validation + IP (`12 / 15m`) & per-email (`6 / 15m`) brute-force throttling (`429` + `Retry-After`). |
-| `/api/auth/forgot-password` | `POST` | Public | Rate-limited (`5 / 15m`), anti-enumeration generic `200` response, triggers password reset email to `/#reset-password`. |
-| `/api/profile/me` | `GET` | Bearer JWT | Returns sanitized user profile (`401` if invalid/expired, `403` if email unverified when enforced). |
-| `/api/components/:id/code` | `GET`, `POST` | Bearer JWT | Returns dynamically parameterized Flutter usage snippet, standalone app, and widget class (`401`/`403`/`429`). |
-| `/api/components/:id/download` | `GET`, `POST` | Bearer JWT | Streams downloadable `<id>.dart` attachment (`Content-Disposition: attachment`, `401`/`403`/`429`). |
+| Security Control | Implementation |
+| :--- | :--- |
+| **Zero Frontend API Keys** | `@supabase/supabase-js` and all Supabase URLs/keys live **100% server-side** (`server/api-handler.js`, `netlify/functions/api.mjs`). Zero keys ship in `dist/assets/*.js`. |
+| **HttpOnly Session Cookies & Server PKCE** | Login, registration, and Google OAuth (`/api/auth/oauth/google` -> `/api/auth/callback`) run server-side and issue `HttpOnly; SameSite=Lax` (`Secure` on HTTPS) `dn_access` & `dn_refresh` cookies. Browser JS never sees raw JWTs. |
+| **Argon2id Hashing** | `server/password-hash.js` hashes server-managed secrets and personal API keys using Node 24 native `crypto.argon2('argon2id', { memory: 19456, passes: 2, parallelism: 1 })` in PHC format (`$argon2id$v=19$...`) with constant-time verification (`crypto.timingSafeEqual`). Supabase GoTrue hashes `auth.users` credentials inside Postgres (never plaintext). |
+| **Server-Enforced RBAC** | `server/rbac.js` assigns every user an authoritative role (`user`, `moderator`, `admin`) resolved strictly from server-trusted sources (`ADMIN_EMAILS`, `app_metadata.role`, trigger-protected `profiles.role`)—explicitly ignoring attacker-editable `user_metadata.role`. Privileged routes (`/api/admin/overview`, `/api/admin/users/:id/role`) reject non-admins with **HTTP `403`** even via direct API calls. |
+| **API Key Rate Limiting** | Personal API keys (`X-API-Key: dn_live_<prefix>_<secret>`) are Argon2id-hashed (plaintext shown once on creation) and enforced by dedicated per-key sliding-window rate limits (`X-RateLimit-Limit`, `X-RateLimit-Remaining`, `429` + `Retry-After`). |
+| **SQL, LLM & Dart Injection Defense** | `server/input-guard.js` treats all user input strictly as passive data: strict allowlist IDs (`isSafeComponentId`, `isSafeUuid`), parameterized PostgREST queries, JSON prototype-pollution stripping, Dart `$`/`'`/`\` literal escaping, and cryptographic-nonce `<untrusted_data>` LLM prompt-isolation envelopes. |
 
 ---
 
-## 2. Environment Variables
+## 2. Server-Only Environment Variables
 
-Copy `.env.example` to `.env.local` (`.env.local` is listed in `.gitignore` and must never be committed):
+Set these in local `.env.local` (gitignored) or in **Netlify -> Site configuration -> Environment variables** (**Functions** scope — **no `VITE_*` prefix required**, though existing `VITE_SUPABASE_*` names remain accepted as fallbacks):
 
 ```env
-# Supabase Project URL (Settings -> API in Supabase Dashboard)
-VITE_SUPABASE_URL=https://<your-project-ref>.supabase.co
+# Server-only Supabase configuration (NEVER bundled into dist/)
+SUPABASE_URL=https://<your-project-ref>.supabase.co
+SUPABASE_PUBLISHABLE_KEY=<your-publishable-key>
 
-# Supabase Publishable / Anon Key (safe for frontend PKCE auth + server JWT validation)
-VITE_SUPABASE_PUBLISHABLE_KEY=<your-publishable-key>
+# Optional: Comma-separated administrator emails granted server-side 'admin' role
+ADMIN_EMAILS=you@example.com
 
-# Optional: Enforce verified email before returning protected Flutter source code (HTTP 403 otherwise)
+# Optional: Enforce verified email before returning protected Flutter code (HTTP 403)
 REQUIRE_VERIFIED_EMAIL=false
 
-# Optional: Production HTTP port for `npm start` (defaults to 3000)
+# Optional: Standalone Node server port (`npm start`)
 PORT=3000
 ```
 
-> **Security Note:** Never put `SUPABASE_SERVICE_ROLE_KEY` or database passwords in any `VITE_*` variable or frontend file. DartNova's server verifies user JWTs using the publishable key and enforces database ownership via Supabase Row Level Security (RLS).
+> **Never use `SUPABASE_SECRET_KEY` / `service_role` in frontend code or `VITE_*` variables.** Rotate any secret key immediately if ever pasted in chat or committed to Git.
 
 ---
 
-## 3. Supabase Dashboard Configuration
+## 3. Supabase Dashboard & SQL Migrations
 
-Complete these steps once in your Supabase project dashboard:
-
-### A. URL Configuration (Required for OAuth & Password Reset)
-1. Go to **Authentication -> URL Configuration**.
-2. Set **Site URL** to your primary origin (e.g., `http://localhost:3000` for local development, or `https://your-domain.com` in production).
-3. Add the following **Redirect URLs**:
-   - `http://localhost:3000/*`
-   - `http://localhost:3000/#reset-password`
-   - `https://<your-production-domain>/*`
-   - `https://<your-production-domain>/#reset-password`
-
-### B. Enable Google OAuth (PKCE)
-1. In Google Cloud Console, create an **OAuth 2.0 Client ID** (Web Application).
-2. Add your Supabase callback URI as an **Authorized redirect URI**:
-   - `https://<your-project-ref>.supabase.co/auth/v1/callback`
-3. In Supabase Dashboard -> **Authentication -> Providers -> Google**, enable Google and paste your Google **Client ID** and **Client Secret**.
-
-### C. Email/Password & Email Verification
-1. Go to **Authentication -> Providers -> Email** and ensure **Email** provider is enabled.
-2. Enable **Confirm email** so new signups receive verification emails.
-3. Optional: Once email confirmation is active in production, set `REQUIRE_VERIFIED_EMAIL=true` in your server environment so unverified accounts receive HTTP `403` from `/api/components/:id/code` and `/download`.
-
-### D. Apply Database Migration (Profiles, Favorites, Recent Components + RLS)
-1. Open **SQL Editor** in Supabase Dashboard.
-2. Run the contents of [`supabase/migrations/001_dartnova_auth_tables.sql`](../supabase/migrations/001_dartnova_auth_tables.sql).
-3. This creates:
-   - `public.profiles` (with automatic `on_auth_user_created` trigger on `auth.users`)
-   - `public.user_favorites`
-   - `public.user_recent_components`
-   - Strict Row Level Security policies (`auth.uid() = id` / `auth.uid() = user_id`) so users can only read and modify their own rows.
-
-> Until the SQL migration is executed, DartNova gracefully falls back to Supabase `auth.users` metadata and local browser storage without crashing.
+1. **Authentication -> URL Configuration:**
+   - **Site URL:** `https://dartnova.netlify.app` (or `http://localhost:3000` for local only)
+   - **Redirect URLs:**
+     - `http://localhost:3000/*`
+     - `http://localhost:3000/api/auth/callback`
+     - `https://dartnova.netlify.app/*`
+     - `https://dartnova.netlify.app/api/auth/callback`
+2. **Authentication -> Providers -> Google:** Enable Google with your Google OAuth Client ID/Secret. Keep Authorized Redirect URI in Google Cloud Console as `https://<your-project-ref>.supabase.co/auth/v1/callback`, and Authorized JavaScript origins as `http://localhost:3000` and `https://dartnova.netlify.app`.
+3. **Run SQL Migrations (in order) in Supabase SQL Editor:**
+   - [`supabase/migrations/001_dartnova_auth_tables.sql`](../supabase/migrations/001_dartnova_auth_tables.sql) — `profiles`, `user_favorites`, `user_recent_components` + RLS.
+   - [`supabase/migrations/002_rbac_and_security.sql`](../supabase/migrations/002_rbac_and_security.sql) — `profiles.role`, `prevent_role_self_escalation` DB trigger, admin RLS policies, and Argon2id `api_keys` table.
 
 ---
 
-## 4. Running Locally & Deploying to Production
+## 4. Deploy & Verify (Netlify or Standalone Node)
 
-### Local Development
+### Local Development / Production Server
 ```bash
-npm install
-npm run dev
+npm run dev              # Local Vite + server-side /api/* on http://localhost:3000
+npm run build && npm start # Standalone Node 24 production server
 ```
-Vite serves both the SPA and `/api/*` endpoints together on `http://localhost:3000`.
 
-### Production Build & Full-Stack Server
-```bash
-npm run build
-npm start
-```
-`server/index.js` serves the static `dist/` bundle with security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, path-traversal & dotfile blocking, immutable asset caching) alongside the `/api/*` endpoints.
-
-### Deployment Options
-
-#### Option A: Netlify (Recommended — Preconfigured via `netlify.toml`)
-DartNova includes `netlify.toml` and `netlify/functions/api.mjs`, which mount `/api/*` as a Netlify Function v2 so protected Flutter source code remains server-side:
-1. In **Netlify Dashboard -> Site configuration -> Environment variables**, add:
-   - `VITE_SUPABASE_URL` = `https://<your-project-ref>.supabase.co`
-   - `VITE_SUPABASE_PUBLISHABLE_KEY` = `<your-publishable-key>`
-   - Optional: `REQUIRE_VERIFIED_EMAIL` = `false` (or `true` when email verification is enforced)
-2. In **Supabase Dashboard -> Authentication -> URL Configuration**, add your Netlify domain to **Site URL** and **Redirect URLs** (`https://<your-site>.netlify.app/*` and `https://<your-site>.netlify.app/#reset-password`).
-3. In **Google Cloud Console -> OAuth 2.0 Client -> Authorized JavaScript origins**, add `https://<your-site>.netlify.app`.
-4. Push to Git and trigger **Clear cache and deploy site** on Netlify.
-5. Verify `https://<your-site>.netlify.app/api/health` returns `200` with `"authConfigured": true` and `/api/components/pop-button/code` returns `401` without a Bearer token.
-
-#### Option B: Standalone Node.js Server (Render, Railway, Fly.io, Cloud Run, VPS)
-1. Deploy as a Node.js web service running `npm run build` followed by `npm start`.
-2. Configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` at build time and runtime, plus `REQUIRE_VERIFIED_EMAIL=true` if enforcing email verification.
-3. Confirm `GET /api/health` returns `200` with `"authConfigured": true` and `GET /api/components/pop-button/code` without a token returns `401`.
+### Netlify (`netlify.toml` + `netlify/functions/api.mjs`)
+1. Commit and push to GitHub.
+2. Add `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (and optional `ADMIN_EMAILS`) in **Netlify -> Environment variables** (**Functions** + **Production** scope).
+3. Click **Deploys -> Trigger deploy -> Clear cache and deploy site**.
+4. Verify:
+   - `GET https://dartnova.netlify.app/api/health` -> `200` with `"authConfigured": true`, `"passwordHashAlgorithm": "argon2id"`, `"frontendApiKeysExposed": false`.
+   - `GET https://dartnova.netlify.app/api/admin/overview` -> `401` (guest) / `403` (non-admin user).
+   - `GET https://dartnova.netlify.app/api/components/pop-button/code` -> `401` (guest).

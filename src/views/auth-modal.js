@@ -6,7 +6,6 @@
 import { escapeHtml } from '../utils/security.js';
 import { sound } from '../utils/audio.js';
 import {
-  isAuthConfigured,
   getUserDisplay,
   openAuthModal,
   closeAuthModal,
@@ -294,13 +293,13 @@ export function setupAuthModal(store, deps = {}) {
       });
     });
 
-    // Google Sign-In
+    // Google Sign-In (server-side PKCE OAuth — zero frontend API keys)
     modal.querySelector('#auth-google-btn')?.addEventListener('click', async () => {
       sound.playClick();
       busy = true;
       store.setState({ authError: null, authSuccess: null });
       render();
-      const res = await signInWithOAuth('google', deps.client);
+      const res = await signInWithOAuth('google', deps);
       busy = false;
       if (!res.ok) {
         store.setState({ authError: res.error });
@@ -319,7 +318,7 @@ export function setupAuthModal(store, deps = {}) {
 
       const res = await signInWithEmail(
         { email: String(fd.get('email') || ''), password: String(fd.get('password') || '') },
-        deps
+        { ...deps, store }
       );
       busy = false;
       if (!res.ok) {
@@ -349,7 +348,7 @@ export function setupAuthModal(store, deps = {}) {
           confirmPassword: String(fd.get('confirmPassword') || ''),
           acceptTerms: Boolean(modal.querySelector('#auth-reg-terms')?.checked)
         },
-        deps
+        { ...deps, store }
       );
       busy = false;
       if (!res.ok) {
@@ -403,7 +402,7 @@ export function setupAuthModal(store, deps = {}) {
           password: String(fd.get('password') || ''),
           confirmPassword: String(fd.get('confirmPassword') || '')
         },
-        deps.client
+        deps
       );
       busy = false;
       if (!res.ok) {
@@ -457,13 +456,6 @@ export function setupAuthModal(store, deps = {}) {
  * Authenticated: Profile Avatar / Account Menu (Profile, Favorites, Sign Out)
  */
 export function setupNavbarAuthUI(headerMount, mobileMount, store, deps = {}) {
-  const configured = deps.client !== undefined ? Boolean(deps.client) : isAuthConfigured();
-  if (!configured) {
-    if (headerMount) headerMount.innerHTML = '';
-    if (mobileMount) mobileMount.innerHTML = '';
-    return () => {};
-  }
-
   let menuOpen = false;
 
   const render = () => {
@@ -527,7 +519,7 @@ export function setupNavbarAuthUI(headerMount, mobileMount, store, deps = {}) {
       headerMount.querySelector('.auth-signout-btn')?.addEventListener('click', async () => {
         sound.playClick();
         menuOpen = false;
-        await signOut(store, deps.client);
+        await signOut(store, deps);
       });
     }
 
@@ -552,7 +544,7 @@ export function setupNavbarAuthUI(headerMount, mobileMount, store, deps = {}) {
         mobileMount.querySelector('.mobile-auth-signout')?.addEventListener('click', async () => {
           sound.playClick();
           document.querySelector('.mobile-nav-drawer')?.classList.remove('open');
-          await signOut(store, deps.client);
+          await signOut(store, deps);
         });
       } else {
         mobileMount.innerHTML = `
